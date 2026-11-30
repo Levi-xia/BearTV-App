@@ -2280,6 +2280,16 @@ class _DanmakuSection extends StatelessWidget {
                   ),
               ]),
               const SizedBox(height: 12),
+              _StepperRow(
+                label: '弹幕时间差',
+                value:
+                    '${cfg.timeOffset >= 0 ? '+' : ''}${cfg.timeOffset.round()}秒',
+                canDecrease: cfg.timeOffset > -300,
+                canIncrease: cfg.timeOffset < 300,
+                onDecrease: () => d.stepTimeOffset(-1),
+                onIncrease: () => d.stepTimeOffset(1),
+              ),
+              const SizedBox(height: 12),
               _ChipRow(label: '区域', children: [
                 for (final a in _kDanmakuAreas)
                   SelectableChip(

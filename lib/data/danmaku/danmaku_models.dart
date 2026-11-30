@@ -149,6 +149,7 @@ class DanmakuConfig {
   /// Fraction of the player height danmaku may occupy (from the top).
   /// Presets: 0.25 (1/4屏) / 0.5 (半屏) / 1.0 (满屏).
   final double area;
+  final double timeOffset;
 
   const DanmakuConfig({
     this.enabled = true,
@@ -156,6 +157,7 @@ class DanmakuConfig {
     this.fontSize = 22,
     this.scrollSeconds = 12,
     this.area = 0.25,
+    this.timeOffset = 0,
   });
 
   DanmakuConfig copyWith({
@@ -164,6 +166,7 @@ class DanmakuConfig {
     double? fontSize,
     double? scrollSeconds,
     double? area,
+    double? timeOffset,
   }) =>
       DanmakuConfig(
         enabled: enabled ?? this.enabled,
@@ -171,6 +174,7 @@ class DanmakuConfig {
         fontSize: fontSize ?? this.fontSize,
         scrollSeconds: scrollSeconds ?? this.scrollSeconds,
         area: area ?? this.area,
+        timeOffset: timeOffset ?? this.timeOffset,
       );
 
   Map<String, dynamic> toJson() => {
@@ -179,6 +183,7 @@ class DanmakuConfig {
         'fontSize': fontSize,
         'scrollSeconds': scrollSeconds,
         'area': area,
+        'timeOffset': timeOffset,
       };
 
   factory DanmakuConfig.fromJson(Map<String, dynamic> j) => DanmakuConfig(
@@ -187,5 +192,6 @@ class DanmakuConfig {
         fontSize: clampFontSize((j['fontSize'] as num?)?.toDouble() ?? 22),
         scrollSeconds: (j['scrollSeconds'] as num?)?.toDouble() ?? 12,
         area: (j['area'] as num?)?.toDouble() ?? 0.25,
+        timeOffset: (j['timeOffset'] as num?)?.toDouble() ?? 0,
       );
 }

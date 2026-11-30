@@ -27,11 +27,10 @@ Future<void> main() async {
     'maxWidth': 1920,
     'maxHeight': 1080,
     'player': {
-      // Start once 1s is queued (not 3s — the extra wait made startup feel
-      // slower than the web player, where playback begins on the first
-      // fragment), then fill up to 90s ahead. Max only reads further ahead in
-      // the background and does NOT delay start.
-      'buffer': '1000+90000',
+      // Require a few seconds before starting so a weak or bursty CDN does
+      // not immediately drain the queue and enter a rebuffer loop. The
+      // second value lets playback build a larger reserve in the background.
+      'buffer': '4000+120000',
       // Network/unload timeout. The default is 10s; 20s made a dead or slow
       // origin hang the play page for that long before surfacing an error.
       'timeout': '10000',

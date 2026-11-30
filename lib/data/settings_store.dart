@@ -76,6 +76,7 @@ class SettingsStore {
   static const _kSystemIme = 'searchUseSystemIme';
   static const _kSearchHistory = 'searchHistory';
   static const _kDanmakuConfig = 'danmakuConfig';
+  static const _kDanmakuOffsets = 'danmakuOffsets';
   static const _kDanmakuHosts = 'danmakuHosts';
   static const _kDanmakuDefaultHostId = 'danmakuDefaultHostId';
   static const _kIptvSources = 'iptvSources';
@@ -300,6 +301,22 @@ class SettingsStore {
 
   Future<void> setDanmakuConfig(DanmakuConfig c) =>
       _store.setString(_kDanmakuConfig, jsonEncode(c.toJson()));
+
+  Map<String, double> get danmakuOffsets {
+    final raw = _store.getString(_kDanmakuOffsets);
+    if (raw == null) return const {};
+    try {
+      final value = jsonDecode(raw);
+      if (value is Map) {
+        return value.map<String, double>((key, v) =>
+            MapEntry(key.toString(), (v as num).toDouble()));
+      }
+    } catch (_) {}
+    return const {};
+  }
+
+  Future<void> setDanmakuOffsets(Map<String, double> offsets) =>
+      _store.setString(_kDanmakuOffsets, jsonEncode(offsets));
 
   /// Configured danmaku hosts. A non-empty build-time `DANMAKU_BASE_URL` +
   /// `DANMAKU_TOKEN` replaces the saved list in [init]; when the build injects

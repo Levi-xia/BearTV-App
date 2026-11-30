@@ -1806,6 +1806,10 @@ class AppController extends ChangeNotifier {
   void _loadDanmakuForCurrentEpisode() {
     final item = currentItem;
     if (item == null) return;
+    danmaku.setPlaybackContext(
+      title: item.title,
+      source: currentDetail?.sourceName ?? item.genre,
+    );
     // The CMS detail title is usually closer to the release name the danmaku
     // server indexes than the TMDB title; [autoLoad] falls back to [item.title].
     unawaited(danmaku.autoLoad(

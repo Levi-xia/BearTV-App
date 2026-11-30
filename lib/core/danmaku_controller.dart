@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../data/danmaku/danmaku_client.dart';
@@ -76,6 +78,9 @@ class DanmakuController extends ChangeNotifier {
   String lastSearchName = '';
 
   int _loadToken = 0;
+  Timer? _timeOffsetSaveTimer;
+  String? _offsetKey;
+  Map<String, double> _offsets = const {};
 
   // Small LRU keyed by search-name / episode-id → parsed items.
   final Map<String, List<DanmakuItem>> _cache = {};
@@ -88,6 +93,7 @@ class DanmakuController extends ChangeNotifier {
   void init(SettingsStore settings) {
     _settings = settings;
     _config = settings.danmakuConfig;
+    _offsets = settings.danmakuOffsets;
     reloadHosts();
   }
 
@@ -353,6 +359,37 @@ class DanmakuController extends ChangeNotifier {
       _save(_config.copyWith(scrollSeconds: v));
   Future<void> setArea(double v) => _save(_config.copyWith(area: v));
 
+  void setPlaybackContext({required String title, String? source}) {
+    final key = _makeOffsetKey(title, source);
+    if (key == _offsetKey) return;
+    _offsetKey = key;
+    final offset = _offsets[key] ?? 0;
+    if (offset != _config.timeOffset) {
+      _config = _config.copyWith(timeOffset: offset);
+      notifyListeners();
+    }
+  }
+
+  String _makeOffsetKey(String title, String? source) =>
+      '${title.trim().toLowerCase()}::${(source ?? '').trim().toLowerCase()}';
+
+  void setTimeOffset(double v) {
+    final next = v.clamp(-300.0, 300.0).roundToDouble();
+    if (next == _config.timeOffset) return;
+    _config = _config.copyWith(timeOffset: next);
+    notifyListeners();
+    _timeOffsetSaveTimer?.cancel();
+    _timeOffsetSaveTimer = Timer(const Duration(milliseconds: 500), () {
+      final key = _offsetKey;
+      final settings = _settings;
+      if (key == null || settings == null) return;
+      _offsets = {..._offsets, key: _config.timeOffset};
+      unawaited(settings.setDanmakuOffsets(_offsets));
+    });
+  }
+
+  void stepTimeOffset(double delta) => setTimeOffset(_config.timeOffset + delta);
+
   // --- Host management (persist + notify) -----------------------------------
 
   /// Add a source. Returns null on success, else a validation message. The
@@ -475,6 +512,8 @@ class DanmakuController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _timeOffsetSaveTimer?.cancel();
+    _timeOffsetSaveTimer?.cancel();
     _client.close();
     super.dispose();
   }

@@ -161,7 +161,8 @@ class _DanmakuOverlayState extends State<DanmakuOverlay>
   void _onPlayer() {
     final v = widget.player.value;
     if (v.seeking) return;
-    final newT = v.position.inMilliseconds / 1000.0;
+    final newT = v.position.inMilliseconds / 1000.0 +
+        widget.danmaku.config.timeOffset;
     final nowMs = _wallMs();
     // What our smooth clock currently reads (before applying this update).
     final predicted =
@@ -218,6 +219,13 @@ class _DanmakuOverlayState extends State<DanmakuOverlay>
     if (d.epoch != _epoch || cfgChanged) {
       _epoch = d.epoch;
       _cfg = d.config;
+      if (cfgChanged) {
+        final position = widget.player.value.position.inMilliseconds / 1000.0;
+        _baseT = position + d.config.timeOffset;
+        _t = _baseT;
+        _lastReportT = _baseT;
+        _baseWallMs = _wallMs();
+      }
       _rasterCache
           .clear(); // font/opacity may have changed; GC frees old images
       _resetActive();
@@ -230,7 +238,8 @@ class _DanmakuOverlayState extends State<DanmakuOverlay>
 
   void _syncFromPlayer() {
     final v = widget.player.value;
-    _baseT = v.position.inMilliseconds / 1000.0;
+    _baseT =
+        v.position.inMilliseconds / 1000.0 + widget.danmaku.config.timeOffset;
     _lastReportT = _baseT;
     _baseWallMs = _wallMs();
     _playing = v.playing;
