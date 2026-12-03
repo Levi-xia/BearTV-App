@@ -113,37 +113,72 @@ void main() {
       expect(c.selectedSourceIds, ['s1', 's2']);
     });
 
-    test('stale / unknown selected ids are filtered out', () {
-      final c = parseConfigImportSecrets({
-        'CMS_SITES_JSON': [
-          site('s1', 'https://a.example/api'),
-          site('s2', 'https://b.example/api'),
-        ],
-        'DEFAULT_SELECTED_JSON': ['missing', 's2'],
-      });
-      expect(c.selectedSourceIds, ['s2']);
+    test('rejects an unknown selected id', () {
+      expect(
+        () => parseConfigImportSecrets({
+          'CMS_SITES_JSON': [
+            site('s1', 'https://a.example/api'),
+            site('s2', 'https://b.example/api'),
+          ],
+          'DEFAULT_SELECTED_JSON': ['missing', 's2'],
+        }),
+        throwsA(isA<ConfigImportException>()),
+      );
     });
 
-    test('a selection made only of stale ids falls back to all', () {
-      final c = parseConfigImportSecrets({
-        'CMS_SITES_JSON': [site('s1', 'https://a.example/api')],
-        'DEFAULT_SELECTED_JSON': ['missing'],
-      });
-      expect(c.selectedSourceIds, ['s1']);
+    test('rejects duplicate selected ids', () {
+      expect(
+        () => parseConfigImportSecrets({
+          'CMS_SITES_JSON': [
+            site('s1', 'https://a.example/api'),
+          ],
+          'DEFAULT_SELECTED_JSON': ['s1', 's1'],
+        }),
+        throwsA(isA<ConfigImportException>()),
+      );
     });
 
-    test('dedupes by normalized API URL and generates missing ids', () {
-      final c = parseConfigImportSecrets({
-        'CMS_SITES_JSON': [
-          {'id': 'x', 'name': 'X', 'api': 'HTTPS://Example.com/api/'},
-          {'name': 'Y', 'api': 'https://other.example/api'},
-          {'id': 'dup', 'name': 'Dup', 'api': 'https://example.com/api'},
-          {'id': 'bad', 'name': 'Bad', 'api': 'ftp://nope'},
-        ],
-      });
+    test('rejects a missing source id', () {
+      expect(
+        () => parseConfigImportSecrets({
+          'CMS_SITES_JSON': [
+            {'name': 'Y', 'api': 'https://other.example/api'},
+          ],
+        }),
+        throwsA(isA<ConfigImportException>()),
+      );
+    });
 
-      expect(c.cmsSites!.map((s) => s.id), ['x', 'cms_2']);
-      expect(c.cmsSites![0].api, 'HTTPS://Example.com/api/');
+    test('rejects invalid and duplicate source ids', () {
+      expect(
+        () => parseConfigImportSecrets({
+          'CMS_SITES_JSON': [
+            site('Upper', 'https://a.example/api'),
+          ],
+        }),
+        throwsA(isA<ConfigImportException>()),
+      );
+      expect(
+        () => parseConfigImportSecrets({
+          'CMS_SITES_JSON': [
+            site('same', 'https://a.example/api'),
+            site('same', 'https://b.example/api'),
+          ],
+        }),
+        throwsA(isA<ConfigImportException>()),
+      );
+    });
+
+    test('rejects duplicate normalized API URLs', () {
+      expect(
+        () => parseConfigImportSecrets({
+          'CMS_SITES_JSON': [
+            site('one', 'HTTPS://Example.com/api/'),
+            site('two', 'https://example.com/api'),
+          ],
+        }),
+        throwsA(isA<ConfigImportException>()),
+      );
     });
 
     test('rejects a non-empty CMS array with no usable entry', () {

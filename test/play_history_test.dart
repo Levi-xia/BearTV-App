@@ -308,6 +308,19 @@ void main() {
     expect(c.player.value.position.inMilliseconds, _saved.positionMs);
   });
 
+  test('history with a missing source id explains why it cannot play',
+      () async {
+    final c = _controller(vod: FakeVod({'1': _detailA}));
+    addTearDown(c.dispose);
+    await c.init();
+
+    c.history.put(_saved);
+    await c.openHistory(c.history.entryForResource('a', '1')!);
+
+    expect(c.playError, contains('未找到资源来源'));
+    expect(c.playError, contains('ID: a'));
+  });
+
   for (final stage in ['seek', 'speed', 'play']) {
     test('startup $stage failure becomes an actionable page error', () async {
       final player = _FailingStartupPlayer(stage);

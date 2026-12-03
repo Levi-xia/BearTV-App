@@ -19,6 +19,7 @@ import '../data/repository.dart';
 import '../data/settings_store.dart';
 import '../data/tmdb/tmdb_repository.dart';
 import '../data/vod/cms_models.dart';
+import '../data/vod/cms_sources.dart';
 import '../data/vod/cms_client.dart' show CatalogueException, CmsRequestScope;
 import '../data/vod/vod_repository.dart';
 import '../player/player_controller.dart';
@@ -1106,7 +1107,11 @@ class AppController extends ChangeNotifier {
 
     if (detail == null || detail.firstEpisode == null) {
       resolving = false;
-      playError ??= '「${hit.title}」在该资源站暂不可用，换一个结果试试。';
+      final sourceLabel =
+          hit.sourceName.trim().isEmpty ? hit.sourceId : hit.sourceName;
+      playError ??= site == null
+          ? '未找到资源来源「$sourceLabel」（ID: ${hit.sourceId}），无法播放。'
+          : '「${hit.title}」在该资源站暂不可用，换一个结果试试。';
       await player.open(null);
       if (token != _playToken) return;
       notifyListeners();
@@ -2325,20 +2330,27 @@ class AppController extends ChangeNotifier {
   /// Add a source. Returns null on success, else an error message. API URLs are
   /// compared in normalized form, so a trailing slash / host casing can't add
   /// the same endpoint twice.
-  Future<String?> addCmsSite(String name, String api) async {
+  Future<String?> addCmsSite(String id, String name, String api) async {
+    final sourceId = normalizeCmsSourceId(id);
     final n = name.trim();
     final a = api.trim();
+    final idError = cmsSourceIdError(sourceId);
+    if (idError != null) return idError;
     if (n.isEmpty || a.isEmpty) return '请填写名称与接口地址';
+    if (settings.cmsSites
+        .any((s) => s.id.toLowerCase() == sourceId.toLowerCase())) {
+      return '资源站 ID「$sourceId」已存在';
+    }
     final key = normalizeCmsApi(a);
     if (key == null) return '接口地址需以 http/https 开头';
     if (settings.cmsSites.any((s) => normalizeCmsApi(s.api) == key)) {
       return '该资源站已存在（接口地址重复）';
     }
-    final id = 'cms_${DateTime.now().microsecondsSinceEpoch}';
-    final site = CmsSite(id: id, name: n, api: a);
+    final site = CmsSite(id: sourceId, name: n, api: a);
     await settings.setCmsSites([...settings.cmsSites, site]);
     // Enable it by default.
-    await settings.setSelectedSourceIds([...settings.selectedSourceIds, id]);
+    await settings
+        .setSelectedSourceIds([...settings.selectedSourceIds, sourceId]);
     notifyListeners();
     return null;
   }

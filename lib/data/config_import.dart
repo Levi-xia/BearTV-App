@@ -155,11 +155,10 @@ ImportedConfig parseConfigImportSecrets(Map<String, dynamic> j) {
   final cmsRaw = j['CMS_SITES_JSON'];
   if (cmsRaw != null) {
     final rows = _asRows(cmsRaw, 'CMS_SITES_JSON');
-    cmsSites = parseCmsSiteRows(rows);
-    // An explicitly empty array is a valid "clear everything"; a non-empty
-    // array that yields no usable rows is a malformed payload.
-    if (rows.isNotEmpty && cmsSites.isEmpty) {
-      throw const ConfigImportException('导入失败：CMS_SITES_JSON 中没有有效的资源站');
+    try {
+      cmsSites = parseCmsSiteRowsStrict(rows);
+    } on CmsSourceConfigException catch (error) {
+      throw ConfigImportException('导入失败：CMS_SITES_JSON ${error.message}');
     }
   }
 
@@ -167,15 +166,23 @@ ImportedConfig parseConfigImportSecrets(Map<String, dynamic> j) {
   List<String>? selected;
   final selectedRaw = j['DEFAULT_SELECTED_JSON'];
   if (selectedRaw != null) {
-    selected =
-        parseSelectedIdRows(_asRows(selectedRaw, 'DEFAULT_SELECTED_JSON'));
+    try {
+      selected = parseSelectedIdRowsStrict(
+          _asRows(selectedRaw, 'DEFAULT_SELECTED_JSON'));
+    } on CmsSourceConfigException catch (error) {
+      throw ConfigImportException('导入失败：${error.message}');
+    }
   }
   if (cmsSites != null) {
     final valid = {for (final s in cmsSites) s.id};
-    final filtered = selected?.where(valid.contains).toList() ?? <String>[];
-    // Missing / empty / all-stale selection selects everything that was
-    // imported, so the app is immediately usable.
-    selected = filtered.isEmpty ? valid.toList() : filtered;
+    final unknown = selected?.where((id) => !valid.contains(id)).toList();
+    if (unknown != null && unknown.isNotEmpty) {
+      throw ConfigImportException(
+          '导入失败：DEFAULT_SELECTED_JSON 引用了不存在的资源站 ID「${unknown.first}」');
+    }
+    // A missing / empty selection enables everything imported so the app is
+    // immediately usable.
+    selected = selected == null || selected.isEmpty ? valid.toList() : selected;
   } else {
     // A selection without a source list would reference ids we don't have.
     selected = null;

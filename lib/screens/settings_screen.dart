@@ -922,8 +922,15 @@ class _CmsSourcesSection extends StatefulWidget {
 }
 
 class _CmsSourcesSectionState extends State<_CmsSourcesSection> {
+  String _id = '';
   String _name = '';
   String _api = '';
+
+  Future<void> _editId() async {
+    final r = await showOnScreenKeyboard(context,
+        title: '资源站 ID', initial: _id, hint: '小写字母、数字、下划线或短横线');
+    if (r != null && mounted) setState(() => _id = r.trim());
+  }
 
   Future<void> _editName() async {
     final r = await showOnScreenKeyboard(context,
@@ -941,12 +948,13 @@ class _CmsSourcesSectionState extends State<_CmsSourcesSection> {
 
   Future<void> _add() async {
     final app = AppScope.read(context);
-    final err = await app.addCmsSite(_name, _api);
+    final err = await app.addCmsSite(_id, _name, _api);
     if (!mounted) return;
     if (err != null) {
       app.showToast(err);
     } else {
       setState(() {
+        _id = '';
         _name = '';
         _api = '';
       });
@@ -976,7 +984,7 @@ class _CmsSourcesSectionState extends State<_CmsSourcesSection> {
             children: [
               for (var i = 0; i < sites.length; i++)
                 SelectableChip(
-                  label: sites[i].name,
+                  label: '${sites[i].name} · ${sites[i].id}',
                   selected: app.isSiteSelected(sites[i].id),
                   onPressed: () => app.toggleSite(sites[i].id),
                   onMenu: () => widget.onRequestDelete(sites[i]),
@@ -1001,6 +1009,9 @@ class _CmsSourcesSectionState extends State<_CmsSourcesSection> {
         ],
         const SizedBox(height: 22),
         const _SubLabel('添加资源站'),
+        const SizedBox(height: 12),
+        _ValueField(
+            value: _id, hint: '资源站 ID，例如：my_source', onPressed: _editId),
         const SizedBox(height: 12),
         _ValueField(value: _name, hint: '源名称，例如：我的采集', onPressed: _editName),
         const SizedBox(height: 12),

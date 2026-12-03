@@ -8,6 +8,25 @@ import 'package:bear_tv/data/settings_store.dart';
 import 'fakes.dart';
 
 void main() {
+  test('manual CMS sources require a unique valid id and API URL', () async {
+    final settings =
+        SettingsStore(seedDefaultKey: false, store: MemoryKeyValueStore());
+    final c = AppController(settings: settings, repository: FakeRepo());
+    addTearDown(c.dispose);
+    await c.init();
+
+    expect(await c.addCmsSite('', '源1', 'https://a.example/api'),
+        contains('必须填写'));
+    expect(await c.addCmsSite('Bad ID', '源1', 'https://a.example/api'),
+        contains('只能使用'));
+    expect(
+        await c.addCmsSite('source_a', '源1', 'https://a.example/api'), isNull);
+    expect(await c.addCmsSite('source_a', '源2', 'https://b.example/api'),
+        contains('已存在'));
+    expect(await c.addCmsSite('source_b', '源2', 'https://a.example/api/'),
+        contains('接口地址重复'));
+  });
+
   test('applyConfigImport overwrites mentioned sections only', () async {
     final settings =
         SettingsStore(seedDefaultKey: false, store: MemoryKeyValueStore());
