@@ -190,7 +190,7 @@ class DownloadForegroundService : Service() {
         private const val EXTRA_TEXT = "text"
         private const val EXTRA_PROGRESS = "progress"
         private const val EXTRA_MAX = "max"
-        private const val DEFAULT_TITLE = "熊熊TV · 后台下载"
+        private const val DEFAULT_TITLE = "熊熊 TV · 后台下载"
 
         /** The live service, so updates don't need a background start. */
         @Volatile

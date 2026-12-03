@@ -87,7 +87,7 @@ class DownloadManager extends ChangeNotifier {
   int _foregroundRetryAt = 0;
   static const foregroundPushIntervalMs = 1000;
   static const foregroundRetryIntervalMs = 30000;
-  static const _foregroundTitle = '熊熊TV · 后台下载';
+  static const _foregroundTitle = '熊熊 TV · 后台下载';
 
   final Stopwatch _notifyWatch = Stopwatch()..start();
 

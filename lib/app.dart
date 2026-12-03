@@ -16,18 +16,18 @@ import 'widgets/header_bar.dart';
 import 'widgets/toast_host.dart';
 
 /// App root: owns the [AppController] and hosts the dark themed [Shell].
-class NebulaApp extends StatefulWidget {
-  const NebulaApp({super.key, this.controller});
+class BearTvApp extends StatefulWidget {
+  const BearTvApp({super.key, this.controller});
 
   /// Test seam: inject a preconfigured controller. When null, one is created
   /// (and disposed) here.
   final AppController? controller;
 
   @override
-  State<NebulaApp> createState() => _NebulaAppState();
+  State<BearTvApp> createState() => _BearTvAppState();
 }
 
-class _NebulaAppState extends State<NebulaApp> with WidgetsBindingObserver {
+class _BearTvAppState extends State<BearTvApp> with WidgetsBindingObserver {
   late final AppController _controller;
   late final bool _ownsController;
 
@@ -73,7 +73,7 @@ class _NebulaAppState extends State<NebulaApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: '熊熊TV',
+      title: '熊熊 TV',
       theme: ThemeData(
         brightness: Brightness.dark,
         scaffoldBackgroundColor: AppColors.bg,
@@ -355,7 +355,7 @@ class _ExitConfirmOverlay extends StatelessWidget {
                           color: AppColors.text,
                           fontFamilyFallback: kFontFallback)),
                   const SizedBox(height: 10),
-                  const Text('确认后将关闭熊熊TV。',
+                  const Text('确认后将关闭熊熊 TV。',
                       style: TextStyle(
                           fontSize: 16,
                           color: AppColors.textDim,

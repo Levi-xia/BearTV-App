@@ -1,5 +1,5 @@
 name: bear_tv
-description: "熊熊TV (Bear TV) · Android TV player UI shell (Flutter). Focus/remote navigation + animated UI; data & player wired behind interfaces."
+description: "熊熊 TV (Bear TV) · Android TV player UI shell (Flutter). Focus/remote navigation + animated UI; data & player wired behind interfaces."
 publish_to: 'none'
 version: 0.1.21+21
 

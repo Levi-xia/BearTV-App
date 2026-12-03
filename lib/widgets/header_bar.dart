@@ -110,7 +110,7 @@ class _Logo extends StatelessWidget {
             colors: [Color(0xFFFFFFFF), Color(0xFF9FD0FF)],
           ).createShader(rect),
           child: const Text(
-            '熊熊TV',
+            '熊熊 TV',
             style: TextStyle(
               fontSize: 23,
               fontWeight: FontWeight.w700,

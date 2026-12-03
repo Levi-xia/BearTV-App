@@ -28,7 +28,7 @@ void main() {
     addTearDown(tester.view.reset);
     final c = AppController(repository: FakeRepo());
     addTearDown(c.dispose);
-    await tester.pumpWidget(NebulaApp(controller: c));
+    await tester.pumpWidget(BearTvApp(controller: c));
     await _settle(tester);
     Future<void> press(LogicalKeyboardKey key) async {
       await tester.sendKeyEvent(key);
@@ -94,7 +94,7 @@ void main() {
 
       final c = seeded();
       addTearDown(c.dispose);
-      await tester.pumpWidget(NebulaApp(controller: c));
+      await tester.pumpWidget(BearTvApp(controller: c));
       await _settle(tester);
 
       // The full-bleed background must cover the entire physical screen after
@@ -118,7 +118,7 @@ void main() {
 
       final c = seeded();
       addTearDown(c.dispose);
-      await tester.pumpWidget(NebulaApp(controller: c));
+      await tester.pumpWidget(BearTvApp(controller: c));
       await _settle(tester);
 
       // On first entry focus must land on the top nav tab (so the big hero
@@ -141,7 +141,7 @@ void main() {
 
       final c = seeded();
       addTearDown(c.dispose);
-      await tester.pumpWidget(NebulaApp(controller: c));
+      await tester.pumpWidget(BearTvApp(controller: c));
       await _settle(tester);
 
       expect(overflows, isEmpty, reason: overflows.join('\n---\n'));
@@ -157,7 +157,7 @@ void main() {
 
       final c = seeded();
       addTearDown(c.dispose);
-      await tester.pumpWidget(NebulaApp(controller: c));
+      await tester.pumpWidget(BearTvApp(controller: c));
       await _settle(tester);
 
       // The framework paints a yellow underline on text that has no Material
@@ -209,7 +209,7 @@ void main() {
 
       final c = seeded();
       addTearDown(c.dispose);
-      await tester.pumpWidget(NebulaApp(controller: c));
+      await tester.pumpWidget(BearTvApp(controller: c));
       await _settle(tester);
       c.openDownloads();
       await _settle(tester);
@@ -238,7 +238,7 @@ void main() {
 
         final c = seeded();
         addTearDown(c.dispose);
-        await tester.pumpWidget(NebulaApp(controller: c));
+        await tester.pumpWidget(BearTvApp(controller: c));
         await _settle(tester);
         AppScope.of(
           tester.element(find.byType(Shell)),
@@ -260,7 +260,7 @@ void main() {
 
     final c = seeded();
     addTearDown(c.dispose);
-    await tester.pumpWidget(NebulaApp(controller: c));
+    await tester.pumpWidget(BearTvApp(controller: c));
     await _settle(tester);
     await c.setTab(0);
     await _settle(tester);
@@ -287,7 +287,7 @@ void main() {
     // No injected repo and no saved key → prompt state.
     final c = AppController(settings: SettingsStore(seedDefaultKey: false));
     addTearDown(c.dispose);
-    await tester.pumpWidget(NebulaApp(controller: c));
+    await tester.pumpWidget(BearTvApp(controller: c));
     await _settle(tester);
 
     expect(c.hasApiKey, isFalse);

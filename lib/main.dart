@@ -64,5 +64,5 @@ Future<void> main() async {
   final imageCache = PaintingBinding.instance.imageCache;
   imageCache.maximumSizeBytes = 60 << 20; // 60 MB
   imageCache.maximumSize = 200;
-  runApp(const NebulaApp());
+  runApp(const BearTvApp());
 }

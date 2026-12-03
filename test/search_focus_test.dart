@@ -84,7 +84,7 @@ Future<AppController> _openSearch(
 
   final c = AppController(repository: FakeRepo());
   addTearDown(c.dispose);
-  await tester.pumpWidget(NebulaApp(controller: c));
+  await tester.pumpWidget(BearTvApp(controller: c));
   await _boot(tester);
 
   await c.setSearchUseSystemIme(systemIme);

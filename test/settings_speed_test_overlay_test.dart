@@ -39,7 +39,7 @@ void main() {
     );
     addTearDown(c.dispose);
 
-    await tester.pumpWidget(NebulaApp(controller: c));
+    await tester.pumpWidget(BearTvApp(controller: c));
     await _settle(tester);
     c.openSettings();
     await _settle(tester);
@@ -100,7 +100,7 @@ void main() {
     );
     addTearDown(c.dispose);
 
-    await tester.pumpWidget(NebulaApp(controller: c));
+    await tester.pumpWidget(BearTvApp(controller: c));
     await _settle(tester);
     c.openSettings();
     await _settle(tester);
