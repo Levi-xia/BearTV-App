@@ -4,9 +4,10 @@ import 'package:hive_flutter/hive_flutter.dart';
 
 import 'models.dart';
 
-/// One watch-history record. Keyed by the TMDB [VodItem.key] (stable across
-/// sessions) so "继续观看" and resume/skip/speed memory follow the title
-/// regardless of which CMS source ends up resolving it.
+/// One watch-history record. Its persisted identity is the exact CMS resource
+/// (`sourceId::vodId`), matching BearTV's cloud history key. [item] remains the
+/// display snapshot and its [VodItem.key] is retained as metadata for TMDB
+/// cards; playback never depends on that TMDB key.
 ///
 /// Holds both the display item (for the rail) and the last CMS playback
 /// reference (source/episode/position) so re-entering a title can resume the
@@ -50,10 +51,26 @@ class HistoryEntry {
     this.speed = 1.0,
   });
 
-  String get key => item.key;
+  /// TMDB/display identity. This is metadata; [key] drives history persistence.
+  String get mediaKey => item.key;
 
-  /// A stable reference to the last-played CMS resource, or null if none.
-  String? get resourceKey => vodId.isEmpty ? null : '$sourceId:$vodId';
+  /// Stable CMS resource identity shared with BearTV's cloud history.
+  String? get resourceKey {
+    final source = sourceId.trim();
+    final id = vodId.trim();
+    return source.isEmpty || id.isEmpty ? null : '$source::$id';
+  }
+
+  /// The backend/detail key used while resolving the current resource.
+  String? get detailKey {
+    final source = sourceId.trim();
+    final id = vodId.trim();
+    return source.isEmpty || id.isEmpty ? null : '$source:$id';
+  }
+
+  /// Canonical history key. Legacy records without a resolved resource fall
+  /// back to the display key until they are played once and gain a resource.
+  String get key => resourceKey ?? mediaKey;
 
   HistoryEntry copyWith({
     VodItem? item,
@@ -92,6 +109,7 @@ class HistoryEntry {
 
   Map<String, dynamic> toJson() => {
         'item': item.toJson(),
+        'mediaKey': mediaKey,
         'sourceId': sourceId,
         'sourceName': sourceName,
         'vodId': vodId,
@@ -127,9 +145,9 @@ class HistoryEntry {
       );
 }
 
-/// Watch history + resume progress + per-title skip/speed memory, persisted in
+/// Watch history + resume progress + per-resource skip/speed memory, persisted in
 /// a [Hive] box (`playback`). Each record is stored as a JSON string keyed by
-/// [VodItem.key], so nested TMDB maps round-trip without Hive type-cast
+/// [HistoryEntry.key], so nested display maps round-trip without Hive type-cast
 /// friction. Supersedes the old `RecentStore` (which only stored the display
 /// list). All IO is best-effort so it still works in-memory under
 /// `flutter test` (where the Hive/path_provider channels are absent).
@@ -143,7 +161,7 @@ class HistoryStore {
 
   Box<String>? _box;
 
-  /// Most-recent first, deduped by [VodItem.key].
+  /// Most-recent first, deduped by canonical resource key.
   final List<HistoryEntry> _entries = [];
 
   List<HistoryEntry> get entries => List.unmodifiable(_entries);
@@ -151,9 +169,22 @@ class HistoryStore {
   /// Display list for the 最近播放 / 继续观看 rails.
   List<VodItem> get items => [for (final e in _entries) e.item];
 
-  HistoryEntry? entryFor(String vodKey) {
+  /// Finds a record by canonical resource key. Display and detail keys remain
+  /// accepted for callers that are resolving a title before it has a resource.
+  HistoryEntry? entryFor(String key) {
     for (final e in _entries) {
-      if (e.key == vodKey) return e;
+      if (e.key == key) return e;
+    }
+    for (final e in _entries) {
+      if (e.detailKey == key || e.mediaKey == key) return e;
+    }
+    return null;
+  }
+
+  HistoryEntry? entryForResource(String sourceId, String vodId) {
+    final key = '${sourceId.trim()}::${vodId.trim()}';
+    for (final e in _entries) {
+      if (e.key == key) return e;
     }
     return null;
   }
@@ -187,7 +218,8 @@ class HistoryStore {
 
   /// Insert or update the entry for [entry.key], moving it to the front.
   void put(HistoryEntry entry) {
-    _entries.removeWhere((e) => e.key == entry.key);
+    final key = entry.key;
+    _entries.removeWhere((e) => e.key == key);
     final stamped =
         entry.copyWith(updatedAt: DateTime.now().millisecondsSinceEpoch);
     _entries.insert(0, stamped);
@@ -203,21 +235,21 @@ class HistoryStore {
     // Best-effort persistence; the in-memory copy stays authoritative.
     final box = _box;
     if (box != null) {
-      box.put(stamped.key, jsonEncode(stamped.toJson()));
+      box.put(key, jsonEncode(stamped.toJson()));
       for (final k in evicted) {
         box.delete(k);
       }
     }
   }
 
-  /// Delete the record for [vodKey] (e.g. the user removed it from 最近播放).
+  /// Delete the record for a canonical resource key.
   /// Returns true when something was removed. Persistence is best-effort; the
   /// in-memory list stays authoritative.
-  bool remove(String vodKey) {
+  bool remove(String key) {
     final before = _entries.length;
-    _entries.removeWhere((e) => e.key == vodKey);
+    _entries.removeWhere((e) => e.key == key);
     if (_entries.length == before) return false;
-    _box?.delete(vodKey);
+    _box?.delete(key);
     return true;
   }
 }

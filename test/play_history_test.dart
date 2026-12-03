@@ -256,6 +256,58 @@ final _switchToB = ResourceOption(
 );
 
 void main() {
+  test('history identity is the CMS resource and retains the display key', () {
+    expect(_saved.key, 'a::1');
+    expect(_saved.mediaKey, 'tv:1');
+    expect(_saved.toJson()['mediaKey'], 'tv:1');
+  });
+
+  test('history store dedupes different display items for one CMS resource',
+      () {
+    final store = HistoryStore();
+    store.put(_saved);
+    store.put(_saved.copyWith(
+      item: _cmsItem,
+      positionMs: 720000,
+    ));
+
+    expect(store.entries, hasLength(1));
+    expect(store.entries.single.key, 'a::1');
+    expect(store.entries.single.mediaKey, _cmsItem.key);
+    expect(store.entryForResource('a', '1')!.positionMs, 720000);
+    expect(store.entryFor(_cmsItem.key)!.key, 'a::1');
+  });
+
+  test('deleting one resource keeps other sources for the same display item',
+      () {
+    final store = HistoryStore();
+    store.put(_saved);
+    store.put(_saved.copyWith(sourceId: 'b', sourceName: '源B', vodId: '2'));
+
+    expect(store.entries, hasLength(2));
+    expect(store.remove('a::1'), isTrue);
+    expect(store.entryForResource('a', '1'), isNull);
+    expect(store.entryForResource('b', '2')!.mediaKey, _item.key);
+  });
+
+  test('opening history uses its recorded CMS resource without title search',
+      () async {
+    final c = _controller(
+      vod: FakeVod({'1': _detailA}),
+      recordedSourceGrace: Duration.zero,
+    );
+    addTearDown(c.dispose);
+    await c.init();
+    await _seedSites(c);
+    c.history.put(_saved);
+
+    await c.openHistory(c.history.entryForResource('a', '1')!);
+
+    expect(c.currentDetail!.key, _detailA.key);
+    expect(c.history.entryForResource('a', '1')!.positionMs, _saved.positionMs);
+    expect(c.player.value.position.inMilliseconds, _saved.positionMs);
+  });
+
   for (final stage in ['seek', 'speed', 'play']) {
     test('startup $stage failure becomes an actionable page error', () async {
       final player = _FailingStartupPlayer(stage);
@@ -409,7 +461,9 @@ void main() {
     c.currentDetail = _detailA;
     c.page = AppPage.play;
     await c.selectEpisode(0);
-    expect(player.receivedHeaders.single, {'Referer': 'https://a.test/watch'});
+    final headers = player.receivedHeaders.single!;
+    expect(headers, containsPair('Referer', 'https://a.test/watch'));
+    expect(headers['User-Agent'], contains('Mozilla/5.0'));
   });
 
   test('backing out mid-resolve keeps the saved record', () async {
@@ -536,7 +590,7 @@ void main() {
     // Play page meta row and history card both read item.genre for CMS hits.
     expect(c.currentItem!.genre, '源B');
     expect(c.history.entryFor(_cmsItem.key)!.item.genre, '源B');
-    // Identity is unchanged, so resume/history stay on the same record.
-    expect(c.history.entryFor(_cmsItem.key)!.key, _cmsItem.key);
+    expect(c.history.entryForResource('a', '1')!.sourceName, '源A');
+    expect(c.history.entryForResource('b', '2')!.sourceName, '源B');
   });
 }

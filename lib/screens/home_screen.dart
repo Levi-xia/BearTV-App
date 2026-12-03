@@ -9,39 +9,37 @@ import '../core/app_scope.dart';
 import '../core/tab_feed.dart';
 import '../core/theme.dart';
 import '../data/downloads/download_manager.dart';
+import '../data/history_store.dart';
 import '../data/nav_config.dart';
 import '../data/models.dart';
 import '../widgets/chips.dart';
 import '../widgets/focus_fx.dart';
 import '../widgets/focusable.dart';
 import '../widgets/masonry.dart';
+import '../widgets/media_card.dart';
 import '../widgets/rail.dart';
 import 'iptv_screen.dart';
 
 /// Resume fraction (0..1) for a 最近播放 / 继续观看 card, or null when there's
 /// no saved position/duration yet.
-double? _recentProgress(dynamic app, VodItem item) {
-  final e = app.historyEntryFor(item);
-  if (e == null || e.durationMs <= 0) return null;
+double? _recentProgress(HistoryEntry e) {
+  if (e.durationMs <= 0) return null;
   final p = e.positionMs / e.durationMs;
   return p.isFinite ? p.clamp(0.0, 1.0) : null;
 }
 
 /// Resource label (source name + episode for series) for a history card.
-String? _recentBadge(dynamic app, VodItem item) {
-  final e = app.historyEntryFor(item);
-  if (e == null) return null;
-  final src = (e.sourceName as String).trim();
+String? _recentBadge(HistoryEntry e) {
+  final src = e.sourceName.trim();
   if (src.isEmpty) return null;
   return e.episodeIndex > 0 ? '$src · 第${e.episodeIndex + 1}集' : src;
 }
 
 /// "看到 mm:ss" (or h:mm:ss) resume position for a history card — the concrete
 /// progress fallback when the total duration (hence percentage) is unknown.
-String? _recentTime(dynamic app, VodItem item) {
-  final e = app.historyEntryFor(item);
-  if (e == null || (e.positionMs as int) <= 0) return null;
-  final total = Duration(milliseconds: e.positionMs as int);
+String? _recentTime(HistoryEntry e) {
+  if (e.positionMs <= 0) return null;
+  final total = Duration(milliseconds: e.positionMs);
   final h = total.inHours;
   final m = total.inMinutes % 60;
   final s = total.inSeconds % 60;
@@ -83,7 +81,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final FocusNode _gridRestoreNode = FocusNode();
 
   /// The 最近播放 record a MENU press asked to delete; drives the confirm overlay.
-  VodItem? _deleteTarget;
+  HistoryEntry? _deleteTarget;
 
   @override
   void initState() {
@@ -126,15 +124,21 @@ class _HomeScreenState extends State<HomeScreen> {
   void _onHomeFocusRequest() {
     final app = AppScope.read(context);
     final key = app.pendingHomeFocusKey;
-    if (key == null) return; // header handles the plain active-tab focus
+    final contentKey = app.pendingHomeContentKey;
+    if (key == null && contentKey == null) {
+      return; // header handles the plain active-tab focus
+    }
     // Keep pendingHomeFocusKey set through this synchronous phase so the header's
     // listener (order with ours is not guaranteed) sees it and bows out instead
     // of racing us for focus. We clear it in the post-frame callback below.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (app.pendingHomeFocusKey == key) app.pendingHomeFocusKey = null;
+      if (app.pendingHomeContentKey == contentKey) {
+        app.pendingHomeContentKey = null;
+      }
       if (app.page != AppPage.home) return;
-      final node = _recentNodes[key];
+      final node = key == null ? null : _recentNodes[key];
       if (node != null && node.context != null && node.canRequestFocus) {
         node.requestFocus();
       } else if (_gridRestoreNode.context != null &&
@@ -223,7 +227,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // --- 我的 (tab 0): recent play only ---------------------------------------
   Widget _minePage(dynamic app) {
-    final recent = app.continueWatch as List<VodItem>;
+    final recent = app.continueWatch as List<HistoryEntry>;
     // A pending delete target may have just been removed elsewhere — drop a
     // stale overlay rather than confirming against a gone record.
     final target = _deleteTarget;
@@ -239,17 +243,17 @@ class _HomeScreenState extends State<HomeScreen> {
               if (recent.isEmpty)
                 _emptyState('暂无最近播放', '去「推荐」挑一部开始观看吧')
               else
-                Rail(
+                _HistoryRail(
                   title: '最近播放',
                   subtitle: '继续未看完的内容 · 菜单键删除记录',
                   items: recent,
                   autofocusFirst: false,
                   onCardKeyEvent: _topRailUp,
-                  onCardMenu: (item) => setState(() => _deleteTarget = item),
-                  focusNodeForItem: (item) => _recentNode(item.key),
-                  progressForItem: (item) => _recentProgress(app, item),
-                  badgeForItem: (item) => _recentBadge(app, item),
-                  timeForItem: (item) => _recentTime(app, item),
+                  onCardMenu: (entry) => setState(() => _deleteTarget = entry),
+                  focusNodeFor: (entry) => _recentNode(entry.key),
+                  progressFor: _recentProgress,
+                  badgeFor: _recentBadge,
+                  timeFor: _recentTime,
                 ),
               const SizedBox(height: 36),
               _MineDownloadsEntry(app: app, autofocus: false),
@@ -259,7 +263,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         if (showDelete)
           _RecentDeleteOverlay(
-            item: target,
+            item: target.item,
             onCancel: _closeDelete,
             onConfirm: () {
               final key = target.key;
@@ -280,9 +284,9 @@ class _HomeScreenState extends State<HomeScreen> {
       if (!mounted) return;
       final app = AppScope.read(context);
       if (app.page != AppPage.home || app.currentTab != 0) return;
-      final recent = app.continueWatch as List;
+      final recent = app.continueWatch;
       if (recent.isNotEmpty) {
-        _recentNode(recent.first.key as String).requestFocus();
+        _recentNode(recent.first.key).requestFocus();
       } else {
         app.focusActiveTab();
       }
@@ -293,7 +297,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _contentPage(dynamic app, TabFeed feed) {
     final screenW = MediaQuery.of(context).size.width;
     final cols = screenW < 1500 ? 4 : 5;
-    final recent = app.continueWatch as List<VodItem>;
+    final recent = app.continueWatch as List<HistoryEntry>;
     final showContinue = app.currentTab == 1 && recent.isNotEmpty;
 
     return AnimatedBuilder(
@@ -308,14 +312,14 @@ class _HomeScreenState extends State<HomeScreen> {
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.only(top: 26),
-                  child: Rail(
+                  child: _HistoryRail(
                     title: '继续观看',
                     subtitle: '为你保留播放进度',
                     items: recent,
-                    focusNodeForItem: (item) => _recentNode(item.key),
-                    progressForItem: (item) => _recentProgress(app, item),
-                    badgeForItem: (item) => _recentBadge(app, item),
-                    timeForItem: (item) => _recentTime(app, item),
+                    focusNodeFor: (entry) => _recentNode(entry.key),
+                    progressFor: _recentProgress,
+                    badgeFor: _recentBadge,
+                    timeFor: _recentTime,
                   ),
                 ),
               ),
@@ -331,9 +335,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 delegate: SliverChildBuilderDelegate(
                   (context, i) => MasonryCard(
-                    key: ValueKey(items[i].id),
+                    key: ValueKey(items[i].key),
                     item: items[i],
-                    focusNode: items[i].key == app.pendingHomeFocusKey
+                    focusNode: items[i].key == app.pendingHomeContentKey
                         ? _gridRestoreNode
                         : null,
                     onFocused: () {
@@ -546,6 +550,76 @@ class _HomeScreenState extends State<HomeScreen> {
           color: AppColors.textDim,
           fontSize: 15,
           fontFamilyFallback: kFontFallback));
+}
+
+/// History rail keyed by the exact CMS resource. A regular [Rail] is keyed by
+/// [VodItem], which can repeat when one TMDB title has records from several
+/// sources.
+class _HistoryRail extends StatelessWidget {
+  const _HistoryRail({
+    required this.title,
+    required this.subtitle,
+    required this.items,
+    this.autofocusFirst = false,
+    this.onCardKeyEvent,
+    this.onCardMenu,
+    this.focusNodeFor,
+    this.progressFor,
+    this.badgeFor,
+    this.timeFor,
+  });
+
+  final String title;
+  final String subtitle;
+  final List<HistoryEntry> items;
+  final bool autofocusFirst;
+  final KeyEventResult Function(FocusNode node, KeyEvent event)? onCardKeyEvent;
+  final ValueChanged<HistoryEntry>? onCardMenu;
+  final FocusNode Function(HistoryEntry entry)? focusNodeFor;
+  final double? Function(HistoryEntry entry)? progressFor;
+  final String? Function(HistoryEntry entry)? badgeFor;
+  final String? Function(HistoryEntry entry)? timeFor;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.read(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: AppDims.pad, bottom: 16),
+          child: RailHead(title: title, subtitle: subtitle),
+        ),
+        SizedBox(
+          height: AppDims.cardH + 34,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(
+                horizontal: AppDims.pad, vertical: 12),
+            itemCount: items.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 22),
+            itemBuilder: (context, i) {
+              final entry = items[i];
+              return Center(
+                child: MediaCard(
+                  key: ValueKey(entry.key),
+                  item: entry.item,
+                  autofocus: autofocusFirst && i == 0,
+                  focusNode: focusNodeFor?.call(entry),
+                  onKeyEvent: onCardKeyEvent,
+                  onMenu: onCardMenu == null ? null : () => onCardMenu!(entry),
+                  progress: progressFor?.call(entry),
+                  badge: badgeFor?.call(entry),
+                  timeLabel: timeFor?.call(entry),
+                  onPressed: () => app.openHistory(entry),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class HeroInfo extends StatelessWidget {

@@ -161,13 +161,14 @@ class AppController extends ChangeNotifier {
   /// nav tab (re)gains focus — so the large hero background is shown in full.
   final ValueNotifier<int> homeScrollTopRequest = ValueNotifier<int>(0);
 
-  /// When leaving the player back to home, the [VodItem.key] of the title that
-  /// was playing. The home screen consumes this on the next [homeFocusRequest]
-  /// bump to restore focus onto that title's 继续观看 / 最近播放 card (the just-
-  /// watched item floats to the front of the recent rail), instead of the nav
-  /// tab. Falls back to the active tab when no matching card is on screen (e.g.
-  /// a tab without a recent rail). Cleared by the home screen once handled.
+  /// Canonical `sourceId::vodId` of the history card last played. The home
+  /// screen uses it to restore focus to that exact resource even when several
+  /// sources point at the same display title.
   String? pendingHomeFocusKey;
+
+  /// Display-side `VodItem.key`, used only to restore focus to a matching grid
+  /// card when no recent-history card is available.
+  String? pendingHomeContentKey;
 
   /// Where a Back press from the play page should return to. Captured from the
   /// page the player was opened from (home vs. search) at [openTitle] /
@@ -355,6 +356,7 @@ class AppController extends ChangeNotifier {
   int _playToken = 0;
   int _playInvocation = 0;
   SearchHit? _directPlayHit;
+  HistoryEntry? _directPlayHistory;
   int _catalogueGeneration = 0;
   final Set<CmsRequestScope> _resolutionRequests = {};
 
@@ -400,7 +402,7 @@ class AppController extends ChangeNotifier {
   /// Nullable variant for the very first frame before [init] runs.
   TabFeed? get currentFeed => _feeds[currentTab];
 
-  List<VodItem> get continueWatch => history.items;
+  List<HistoryEntry> get continueWatch => history.entries;
 
   /// The saved watch record for [item], if any — powers the 最近播放 / 继续观看
   /// rails' progress bar + source label (and exact-resource resume).
@@ -408,9 +410,9 @@ class AppController extends ChangeNotifier {
 
   /// Delete a watch record (from the 最近播放 MENU-key action). Updates the rail
   /// immediately; persistence is best-effort inside [HistoryStore.remove].
-  void removeHistory(String vodKey) {
-    if (history.remove(vodKey)) {
-      if (pendingHomeFocusKey == vodKey) pendingHomeFocusKey = null;
+  void removeHistory(String historyKey) {
+    if (history.remove(historyKey)) {
+      if (pendingHomeFocusKey == historyKey) pendingHomeFocusKey = null;
       notifyListeners();
     }
   }
@@ -875,6 +877,7 @@ class AppController extends ChangeNotifier {
   Future<void> openTitle(VodItem item) async {
     final token = _beginPlaybackGeneration();
     _directPlayHit = null;
+    _directPlayHistory = null;
 
     // 0) A cached episode takes priority. [launchFor] is episode-scoped: it
     //    only answers for the recorded episode (history) or the first episode
@@ -895,7 +898,8 @@ class AppController extends ChangeNotifier {
     _playReturnPage = page == AppPage.search
         ? AppPage.search
         : (page == AppPage.downloads ? AppPage.downloads : AppPage.home);
-    pendingHomeFocusKey = item.key;
+    pendingHomeFocusKey = entry?.key ?? item.key;
+    pendingHomeContentKey = item.key;
     pendingSearchFocusKey = _playReturnPage == AppPage.search ? item.key : null;
     currentDetail = null;
     resourceOptions = const [];
@@ -908,7 +912,7 @@ class AppController extends ChangeNotifier {
     scrolled = true;
     heroBg.value = item.bgUrl;
 
-    // Load per-title memory (skip profile, speed) up front.
+    // Load per-resource memory (skip profile, speed) up front.
     skipEnabled = entry?.skipEnabled ?? false;
     introSec = entry?.introSec ?? 0;
     endingSec = entry?.endingSec ?? 0;
@@ -940,6 +944,8 @@ class AppController extends ChangeNotifier {
 
     playError = null;
     currentDetail = detail;
+    pendingHomeFocusKey = '${detail.sourceId}::${detail.vodId}';
+    pendingHomeContentKey = item.key;
     // Keep a CMS-direct item's source label in step with the resource that
     // actually resolved (title re-resolve may land on a different source).
     currentItem = _itemWithSource(item, detail.sourceName);
@@ -968,7 +974,7 @@ class AppController extends ChangeNotifier {
       // Old records predate episode identity: fall back to same-resource.
       final legacyMatch = entry.episodeUrl.isEmpty &&
           entry.episodeTitle.isEmpty &&
-          entry.resourceKey == detail.key;
+          entry.detailKey == detail.key;
       if (identityMatch || legacyMatch) {
         lineIndex = located.lineIndex;
         episodeIndex = located.episodeIndex;
@@ -1015,11 +1021,42 @@ class AppController extends ChangeNotifier {
   /// the hit's exact source/resource — no title re-matching. Resumes from the
   /// shared history when this same resource was watched before, and still
   /// builds the cross-source 切换资源 list by title.
-  Future<void> openCmsHit(SearchHit hit) async {
+  Future<void> openCmsHit(SearchHit hit) => _openCmsHit(hit);
+
+  /// Open a saved history card through the exact CMS resource recorded in it.
+  /// TMDB data in [HistoryEntry.item] remains a display snapshot and does not
+  /// participate in resource or episode resolution.
+  Future<void> openHistory(HistoryEntry entry) {
+    if (entry.sourceId.trim().isEmpty || entry.vodId.trim().isEmpty) {
+      return openTitle(entry.item);
+    }
+    return _openCmsHit(
+      SearchHit(
+        sourceId: entry.sourceId,
+        sourceName: entry.sourceName,
+        vodId: entry.vodId,
+        title: entry.item.title,
+        cover: entry.item.cardUrl.isNotEmpty
+            ? entry.item.cardUrl
+            : entry.item.posterUrl,
+      ),
+      displayItem: entry.item,
+      historyEntry: entry,
+    );
+  }
+
+  Future<void> _openCmsHit(
+    SearchHit hit, {
+    VodItem? displayItem,
+    HistoryEntry? historyEntry,
+  }) async {
     final token = _beginPlaybackGeneration();
     _directPlayHit = hit;
-    final item = _cmsItemFor(hit);
-    final entry = history.entryFor(item.key);
+    _directPlayHistory = historyEntry;
+    final item = displayItem ?? _cmsItemFor(hit);
+    final entry = historyEntry ??
+        history.entryForResource(hit.sourceId, hit.vodId) ??
+        history.entryFor(item.key);
     final launch = downloads.launchFor(item: item, entry: entry);
     if (launch != null) {
       await _openFromDownload(item, launch, entry: entry);
@@ -1029,7 +1066,8 @@ class AppController extends ChangeNotifier {
     _playStarted = false;
     currentItem = item;
     _playReturnPage = page == AppPage.search ? AppPage.search : AppPage.home;
-    pendingHomeFocusKey = item.key;
+    pendingHomeFocusKey = entry?.key ?? '${hit.sourceId}::${hit.vodId}';
+    pendingHomeContentKey = item.key;
     pendingSearchFocusKey = _playReturnPage == AppPage.search ? item.key : null;
     currentDetail = null;
     resourceOptions = const [];
@@ -1042,7 +1080,7 @@ class AppController extends ChangeNotifier {
     scrolled = true;
     heroBg.value = item.bgUrl;
 
-    final loadedEntry = history.entryFor(item.key);
+    final loadedEntry = entry;
     skipEnabled = loadedEntry?.skipEnabled ?? false;
     introSec = loadedEntry?.introSec ?? 0;
     endingSec = loadedEntry?.endingSec ?? 0;
@@ -1078,6 +1116,8 @@ class AppController extends ChangeNotifier {
 
     playError = null;
     currentDetail = detail;
+    pendingHomeFocusKey = '${detail.sourceId}::${detail.vodId}';
+    pendingHomeContentKey = item.key;
     currentItem = _itemWithSource(item, detail.sourceName);
     // Resume the recorded episode by identity (index only as a fallback).
     var resumeMs = 0;
@@ -1100,7 +1140,7 @@ class AppController extends ChangeNotifier {
       );
       final legacyMatch = entry.episodeUrl.isEmpty &&
           entry.episodeTitle.isEmpty &&
-          entry.resourceKey == detail.key;
+          entry.detailKey == detail.key;
       if (identityMatch || legacyMatch) {
         lineIndex = located.lineIndex;
         episodeIndex = located.episodeIndex;
@@ -1132,7 +1172,9 @@ class AppController extends ChangeNotifier {
         (page == AppPage.search
             ? AppPage.search
             : (page == AppPage.downloads ? AppPage.downloads : AppPage.home));
-    pendingHomeFocusKey = item.key;
+    pendingHomeFocusKey =
+        entry?.key ?? launch.group.key.replaceFirst(':', '::');
+    pendingHomeContentKey = item.key;
     pendingSearchFocusKey = _playReturnPage == AppPage.search ? item.key : null;
     currentDetail = launch.group.snapshot;
     resourceOptions = const [];
@@ -1434,7 +1476,10 @@ class AppController extends ChangeNotifier {
       if (item != null) {
         final returnPage = _playReturnPage;
         final direct = _directPlayHit;
-        final opening = direct == null ? openTitle(item) : openCmsHit(direct);
+        final directHistory = _directPlayHistory;
+        final opening = directHistory != null
+            ? openHistory(directHistory)
+            : (direct == null ? openTitle(item) : openCmsHit(direct));
         final token = _playToken;
         await opening;
         if (token == _playToken) {
@@ -1662,7 +1707,8 @@ class AppController extends ChangeNotifier {
   Future<void> openDownloadEpisode(DownloadTask task) async {
     final group = downloads.groupForTask(task.id);
     if (group == null) return;
-    final entry = history.entryFor(task.itemKey);
+    final entry = history.entryForResource(task.sourceId, task.vodId) ??
+        history.entryFor(task.itemKey);
     _beginPlaybackGeneration(); // cancel a resolve for another title
     await _openFromDownload(
       task.item,
@@ -1677,7 +1723,9 @@ class AppController extends ChangeNotifier {
   /// different source. [_playCurrent] then picks the transport: completed cache,
   /// 边下边播 prefix, or the snapshot's online m3u8.
   Future<void> openDownloadGroup(DownloadGroup group) async {
-    final entry = history.entryFor(group.item.key);
+    final entry =
+        history.entryForResource(group.sourceId, group.snapshot.vodId) ??
+            history.entryFor(group.item.key);
     final launch = downloads.launchForGroup(group, entry: entry);
     if (launch == null) {
       showToast('该资源没有可播放的剧集');
@@ -2183,7 +2231,10 @@ class AppController extends ChangeNotifier {
     final item = currentItem;
     if (item == null) return;
     final d = currentDetail;
-    final prev = history.entryFor(item.key);
+    final sourceId = d?.sourceId ?? '';
+    final vodId = d?.vodId ?? '';
+    final prev =
+        history.entryForResource(sourceId, vodId) ?? history.entryFor(item.key);
     // Episode identity is recorded so a later cache lookup / resume can find
     // the same episode even if the line was reordered. Never store the local
     // file path here: history must always allow an online fallback.
@@ -2412,10 +2463,12 @@ class AppController extends ChangeNotifier {
         // NOT go through openSearch(), which would wipe the results.
         page = AppPage.search;
         pendingHomeFocusKey = null; // not returning to home
+        pendingHomeContentKey = null;
         notifyListeners();
       } else if (_playReturnPage == AppPage.downloads) {
         page = AppPage.downloads;
         pendingHomeFocusKey = null;
+        pendingHomeContentKey = null;
         notifyListeners();
       } else {
         page = AppPage.home;
