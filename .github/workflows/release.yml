@@ -17,6 +17,9 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/tv
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -41,8 +44,8 @@ jobs:
       # empty defaults from secrets.example.json, so published APKs stay clean.
       - name: Guard against committed secrets
         run: |
-          if git ls-files --error-unmatch secrets.json >/dev/null 2>&1; then
-            echo "::error::secrets.json is tracked by git — remove it before building."
+          if git -C "$GITHUB_WORKSPACE" ls-files --error-unmatch apps/tv/secrets.json >/dev/null 2>&1; then
+            echo "::error::apps/tv/secrets.json is tracked by git — remove it before building."
             exit 1
           fi
           echo "OK: no secrets.json in the repository"
@@ -78,6 +81,11 @@ jobs:
         id: ver
         run: |
           VERSION=$(grep '^version:' pubspec.yaml | sed 's/version:[[:space:]]*//' | tr -d ' ')
+          ROOT_VERSION=$(grep '^version:' "$GITHUB_WORKSPACE/pubspec.yaml" | sed 's/version:[[:space:]]*//' | tr -d ' ')
+          if [ "$VERSION" != "$ROOT_VERSION" ]; then
+            echo "::error::apps/tv/pubspec.yaml ($VERSION) and compatibility root pubspec.yaml ($ROOT_VERSION) must match."
+            exit 1
+          fi
           echo "full=${VERSION}" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release
@@ -93,7 +101,7 @@ jobs:
             - `arm64-v8a`：绝大多数现代电视盒子 / 手机（首选）
             - `armeabi-v7a`：较老的 32 位设备
             - `x86_64`：模拟器 / x86 设备
-          files: build/app/outputs/flutter-apk/*-release.apk
+          files: apps/tv/build/app/outputs/flutter-apk/*-release.apk
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

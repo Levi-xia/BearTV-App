@@ -20,18 +20,19 @@ secrets.json
 secrets.local.json
 
 # Android
-android/.gradle/
-android/local.properties
-android/key.properties
+**/android/.gradle/
+**/android/local.properties
+**/android/key.properties
 *.keystore
 *.jks
 
 
-windows/
-web/
-macos/
-linux/
-ios/
+# TV only maintains Android. Mobile keeps its generated Web/iOS projects.
+/apps/tv/windows/
+/apps/tv/web/
+/apps/tv/macos/
+/apps/tv/linux/
+/apps/tv/ios/
 
 # python helper cache (tool/)
 __pycache__/

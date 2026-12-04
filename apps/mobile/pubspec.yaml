@@ -1,0 +1,21 @@
+name: bear_tv_mobile
+description: BearTV mobile client.
+publish_to: none
+version: 0.1.0+1
+
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  bear_tv_core:
+    path: ../../packages/bear_tv_core
+
+dev_dependencies:
+  flutter_lints: ^4.0.0
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true

@@ -215,7 +215,7 @@ class CloudAccountApiClient {
       final message = lower.contains('certificate_verify_failed') &&
               lower.contains('not yet valid')
           ? '无法连接 BearTV 后端（$host）：HTTPS 证书尚未生效。'
-              '请检查电视或模拟器的日期和时间，并开启“自动设置时间”。'
+              '请检查当前设备或模拟器的日期和时间，并开启“自动设置时间”。'
           : lower.contains('certificate_verify_failed') &&
                   lower.contains('expired')
               ? '无法连接 BearTV 后端（$host）：HTTPS 证书已过期，'
