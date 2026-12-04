@@ -37,6 +37,7 @@ class ConfigImportException implements Exception {
 class ImportedConfig {
   final String? tmdbApiKey;
   final String? tmdbProxyBase;
+  final String? accountApiUrl;
   final List<CmsSite>? cmsSites;
   final List<String>? selectedSourceIds;
   final List<DanmakuHost>? danmakuHosts;
@@ -47,6 +48,7 @@ class ImportedConfig {
   const ImportedConfig({
     this.tmdbApiKey,
     this.tmdbProxyBase,
+    this.accountApiUrl,
     this.cmsSites,
     this.selectedSourceIds,
     this.danmakuHosts,
@@ -58,6 +60,7 @@ class ImportedConfig {
   bool get isEmpty =>
       tmdbApiKey == null &&
       tmdbProxyBase == null &&
+      accountApiUrl == null &&
       cmsSites == null &&
       danmakuHosts == null &&
       iptvSources == null;
@@ -229,10 +232,13 @@ ImportedConfig parseConfigImportSecrets(Map<String, dynamic> j) {
   final apiKey = text('TMDB_API_KEY');
   final proxyBase = text('TMDB_PROXY_BASE');
   if (proxyBase != null) _requireHttp(proxyBase, 'TMDB_PROXY_BASE');
+  final accountApiUrl = text('BEARTV_API_URL');
+  if (accountApiUrl != null) _requireOrigin(accountApiUrl, 'BEARTV_API_URL');
 
   return ImportedConfig(
     tmdbApiKey: apiKey,
     tmdbProxyBase: proxyBase,
+    accountApiUrl: accountApiUrl,
     cmsSites: cmsSites,
     selectedSourceIds: selected,
     danmakuHosts: hosts,
@@ -265,5 +271,18 @@ void _requireHttp(String value, String field) {
       uri.host.isEmpty ||
       (uri.scheme != 'http' && uri.scheme != 'https')) {
     throw ConfigImportException('导入失败：$field 需为 http/https 地址');
+  }
+}
+
+void _requireOrigin(String value, String field) {
+  final uri = Uri.tryParse(value);
+  if (uri == null ||
+      uri.host.isEmpty ||
+      (uri.scheme != 'http' && uri.scheme != 'https') ||
+      (uri.path.isNotEmpty && uri.path != '/') ||
+      uri.hasQuery ||
+      uri.hasFragment ||
+      uri.userInfo.isNotEmpty) {
+    throw ConfigImportException('导入失败：$field 需为 http/https origin');
   }
 }

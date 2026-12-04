@@ -23,13 +23,15 @@ class SettingsStore {
     List<DanmakuHost> Function()? seededDanmakuHosts,
     String? seededTmdbApiKey,
     String? seededProxyBase,
+    String? seededAccountApiUrl,
   })  : _store = store ?? SharedPrefsStore(),
         _cmsSeed = seededCmsSites,
         _selectedSeed = seededSelectedIds,
         _iptvSeed = seededIptvSources,
         _danmakuSeed = seededDanmakuHosts,
         _tmdbKeySeed = seededTmdbApiKey,
-        _proxyBaseSeed = seededProxyBase;
+        _proxyBaseSeed = seededProxyBase,
+        _accountApiUrlSeed = seededAccountApiUrl;
 
   final KeyValueStore _store;
 
@@ -44,6 +46,7 @@ class SettingsStore {
   /// `String.fromEnvironment` defines are empty under `flutter test`.
   final String? _tmdbKeySeed;
   final String? _proxyBaseSeed;
+  final String? _accountApiUrlSeed;
 
   /// When true (production default), an unset key falls back to
   /// [defaultTmdbApiKey], which is the build-time `TMDB_API_KEY` define. An
@@ -81,7 +84,72 @@ class SettingsStore {
   static const _kDanmakuDefaultHostId = 'danmakuDefaultHostId';
   static const _kIptvSources = 'iptvSources';
   static const _kIptvSelectedSourceId = 'iptvSelectedSourceId';
+  static const _kAccountApiUrl = 'accountApiUrl';
+  static const _kAccountToken = 'accountSessionToken';
+  static const _kAccountExpiresAt = 'accountSessionExpiresAt';
+  static const _kAccountSessionId = 'accountSessionId';
+  static const _kAccountSessionBackend = 'accountSessionBackend';
+  static const _kAccountUserId = 'accountUserId';
+  static const _kAccountUsername = 'accountUsername';
   static const kSoftwareVideoDecoding = 'softwareVideoDecoding';
+
+  static String get defaultAccountApiUrl => Env.beartvApiUrl.trim();
+  String get _defaultAccountApiUrl =>
+      (_accountApiUrlSeed ?? defaultAccountApiUrl).trim();
+
+  String get accountApiUrl {
+    final stored = _store.getString(_kAccountApiUrl);
+    final value = stored == null ? defaultAccountApiUrl : stored.trim();
+    final uri = Uri.tryParse(value);
+    if (uri != null &&
+        uri.host.isNotEmpty &&
+        (uri.scheme == 'http' || uri.scheme == 'https') &&
+        !uri.hasQuery &&
+        !uri.hasFragment &&
+        uri.userInfo.isEmpty &&
+        (uri.path.isEmpty || uri.path == '/')) {
+      return uri.origin;
+    }
+    return value;
+  }
+
+  Future<void> setAccountApiUrl(String value) =>
+      _store.setString(_kAccountApiUrl, value.trim());
+
+  String get accountSessionToken =>
+      _store.getString(_kAccountToken)?.trim() ?? '';
+  int get accountSessionExpiresAt =>
+      int.tryParse(_store.getString(_kAccountExpiresAt) ?? '') ?? 0;
+  String get accountSessionId => _store.getString(_kAccountSessionId) ?? '';
+  String get accountSessionBackend =>
+      _store.getString(_kAccountSessionBackend) ?? '';
+  String get accountUserId => _store.getString(_kAccountUserId) ?? '';
+  String get accountUsername => _store.getString(_kAccountUsername) ?? '';
+
+  Future<void> saveAccountSession({
+    required String token,
+    required int expiresAt,
+    required String sessionId,
+    required String backend,
+    required String userId,
+    required String username,
+  }) async {
+    await _store.setString(_kAccountToken, token);
+    await _store.setString(_kAccountExpiresAt, '$expiresAt');
+    await _store.setString(_kAccountSessionId, sessionId);
+    await _store.setString(_kAccountSessionBackend, backend);
+    await _store.setString(_kAccountUserId, userId);
+    await _store.setString(_kAccountUsername, username);
+  }
+
+  Future<void> clearAccountSession() async {
+    await _store.remove(_kAccountToken);
+    await _store.remove(_kAccountExpiresAt);
+    await _store.remove(_kAccountSessionId);
+    await _store.remove(_kAccountSessionBackend);
+    await _store.remove(_kAccountUserId);
+    await _store.remove(_kAccountUsername);
+  }
 
   /// Uses FFmpeg software decoding instead of the device's default decoder.
   /// This is read before the player backend is registered, so it takes effect
@@ -105,6 +173,11 @@ class SettingsStore {
   /// and proxy look like they had been wiped while everything else survived.
   Future<void> init() async {
     await _store.init();
+    final accountApiUrl = _defaultAccountApiUrl;
+    if (accountApiUrl.isNotEmpty &&
+        _store.getString(_kAccountApiUrl) != accountApiUrl) {
+      await setAccountApiUrl(accountApiUrl);
+    }
     await _seedTmdbDefaults();
     final cms = _defaultCmsSites();
     if (cms.isNotEmpty) {
@@ -308,8 +381,8 @@ class SettingsStore {
     try {
       final value = jsonDecode(raw);
       if (value is Map) {
-        return value.map<String, double>((key, v) =>
-            MapEntry(key.toString(), (v as num).toDouble()));
+        return value.map<String, double>(
+            (key, v) => MapEntry(key.toString(), (v as num).toDouble()));
       }
     } catch (_) {}
     return const {};

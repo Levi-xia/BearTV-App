@@ -1,9 +1,10 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/widgets.dart' show FocusNode;
+import 'package:flutter/widgets.dart' show FocusNode, WidgetsBinding;
 
 import 'dart:async';
 
 import 'danmaku_controller.dart';
+import 'cloud_account_controller.dart';
 import 'iptv_controller.dart';
 import 'live_probe_controller.dart';
 import '../data/config_import.dart';
@@ -59,6 +60,7 @@ class AppController extends ChangeNotifier {
     IptvController? iptv,
     LiveProbeController? liveProbe,
     DownloadManager? downloads,
+    CloudAccountController? cloudAccount,
     DateTime Function()? clock,
     this.resolveTimeout = const Duration(seconds: 40),
     this.recordedSourceGrace = const Duration(milliseconds: 800),
@@ -71,6 +73,9 @@ class AppController extends ChangeNotifier {
         danmaku = danmaku ?? DanmakuController(),
         iptv = iptv ?? IptvController(),
         downloads = downloads ?? DownloadManager() {
+    this.cloudAccount = cloudAccount ??
+        CloudAccountController(settings: this.settings, history: this.history);
+    this.cloudAccount.addListener(_onCloudAccountChanged);
     // Needs the resolved [iptv] to share its HTTP client, so this can't sit in
     // the initializer list above.
     this.liveProbe = liveProbe ?? LiveProbeController(client: this.iptv.client);
@@ -137,12 +142,48 @@ class AppController extends ChangeNotifier {
   /// page and 我的 page read it directly; [AppController] only orchestrates
   /// cache-first playback and history.
   final DownloadManager downloads;
+  late final CloudAccountController cloudAccount;
+  FocusNode? settingsToolFocusNode;
+  FocusNode? accountToolFocusNode;
+  FocusNode? backendSettingsFocusNode;
+
+  void focusSettingsTool() => settingsToolFocusNode?.requestFocus();
+
+  void openBackendSettings() {
+    page = AppPage.settings;
+    notifyListeners();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      backendSettingsFocusNode?.requestFocus();
+    });
+  }
 
   /// Whether a usable data source exists (injected repo in tests, or a saved
   /// TMDB key in production).
   bool get hasApiKey => _injectedRepo != null || settings.tmdbApiKey.isNotEmpty;
 
   bool get softwareVideoDecoding => settings.softwareVideoDecoding;
+
+  void _onCloudAccountChanged() => notifyListeners();
+
+  Future<String?> saveAccountApiUrl(String value) =>
+      cloudAccount.setApiUrl(value);
+
+  Future<bool> loginCloud(String username, String password) =>
+      cloudAccount.login(username, password);
+
+  Future<void> logoutCloud() => cloudAccount.logout();
+
+  Future<void> retryCloudSession() => cloudAccount.retry();
+
+  Future<bool> importLocalHistory() => cloudAccount.importLocalHistory();
+
+  Future<void> syncCloudNow() => cloudAccount.syncNow();
+
+  Future<void> pullCloudNow() => cloudAccount.pullNow();
+
+  Future<void> cloudAppBackgrounded() => cloudAccount.handleAppBackgrounded();
+
+  Future<void> cloudAppForegrounded() => cloudAccount.handleAppForegrounded();
 
   Future<void> setSoftwareVideoDecoding(bool value) async {
     await settings.setSoftwareVideoDecoding(value);
@@ -372,6 +413,7 @@ class AppController extends ChangeNotifier {
 
   int _beginPlaybackGeneration({bool preserveCatalogue = false}) {
     _remoteSeekTarget = null;
+    _wasPlayingForHistory = false;
     for (final scope in _resolutionRequests.toList()) {
       scope.cancel();
     }
@@ -388,6 +430,7 @@ class AppController extends ChangeNotifier {
   int? _recoveredErrorToken;
   Duration? _remoteSeekTarget;
   int _lastSaveMs = 0;
+  bool _wasPlayingForHistory = false;
   bool _introSkipHandled = false;
   bool _advancing = false;
 
@@ -464,8 +507,22 @@ class AppController extends ChangeNotifier {
     return eps[ep];
   }
 
+  int _resumePositionFor(
+    String sourceId,
+    String vodId,
+    int line,
+    int episode,
+    int fallback,
+  ) =>
+      history.progressFor(sourceId, vodId, line, episode)?.positionMs ??
+      fallback;
+
   Future<void> init() async {
     await Future.wait([history.init(), settings.init()]);
+    await Future.any([
+      cloudAccount.init(),
+      Future<void>.delayed(const Duration(seconds: 3)),
+    ]);
     // Sequential: Hive.initFlutter() must not run concurrently for two boxes.
     await downloads.init();
     searchHistory = settings.searchHistory;
@@ -518,10 +575,14 @@ class AppController extends ChangeNotifier {
 
   void openSettings() {
     if (page == AppPage.settings) return;
-    if (isLiveTab)
+    if (isLiveTab) {
       player.pause(); // don't leave a live stream playing behind it
+    }
     page = AppPage.settings;
     notifyListeners();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      settingsToolFocusNode?.requestFocus();
+    });
   }
 
   // --- TMDB network proxy ---------------------------------------------------
@@ -655,8 +716,9 @@ class AppController extends ChangeNotifier {
       f.library.value = p.items;
       f.hasMore = p.hasMore;
       f.status.value = p.hasMore ? FeedStatus.idle : FeedStatus.end;
-      if (f.heroBgUrl != null && currentTab == f.tabIndex)
+      if (f.heroBgUrl != null && currentTab == f.tabIndex) {
         heroBg.value = f.heroBgUrl;
+      }
     } catch (_) {
       f.status.value = FeedStatus.error;
     } finally {
@@ -884,7 +946,7 @@ class AppController extends ChangeNotifier {
     //    only answers for the recorded episode (history) or the first episode
     //    (fresh open), so a show with some downloads never silently switches
     //    to the downloaded source for an uncached episode.
-    final entry = history.entryFor(item.key);
+    var entry = history.entryFor(item.key);
     final launch = downloads.launchFor(item: item, entry: entry);
     if (launch != null) {
       await _openFromDownload(item, launch, entry: entry);
@@ -945,6 +1007,13 @@ class AppController extends ChangeNotifier {
 
     playError = null;
     currentDetail = detail;
+    entry ??= history.entryForResource(detail.sourceId, detail.vodId);
+    if (entry != null) {
+      skipEnabled = entry.skipEnabled;
+      introSec = entry.introSec;
+      endingSec = entry.endingSec;
+      speed = entry.speed;
+    }
     pendingHomeFocusKey = '${detail.sourceId}::${detail.vodId}';
     pendingHomeContentKey = item.key;
     // Keep a CMS-direct item's source label in step with the resource that
@@ -979,7 +1048,14 @@ class AppController extends ChangeNotifier {
       if (identityMatch || legacyMatch) {
         lineIndex = located.lineIndex;
         episodeIndex = located.episodeIndex;
-        if (entry.positionMs > 5000) resumeMs = entry.positionMs;
+        final saved = _resumePositionFor(
+          detail.sourceId,
+          detail.vodId,
+          lineIndex,
+          episodeIndex,
+          entry.positionMs,
+        );
+        if (saved > 5000) resumeMs = saved;
       }
     }
     resolving = false;
@@ -1149,7 +1225,14 @@ class AppController extends ChangeNotifier {
       if (identityMatch || legacyMatch) {
         lineIndex = located.lineIndex;
         episodeIndex = located.episodeIndex;
-        if (entry.positionMs > 5000) resumeMs = entry.positionMs;
+        final saved = _resumePositionFor(
+          detail.sourceId,
+          detail.vodId,
+          lineIndex,
+          episodeIndex,
+          entry.positionMs,
+        );
+        if (saved > 5000) resumeMs = saved;
       }
     }
     resolving = false;
@@ -1214,7 +1297,7 @@ class AppController extends ChangeNotifier {
 
     // Only resume when the history record is for the episode we're opening.
     var resumeMs = 0;
-    if (entry != null && entry.positionMs > 5000) {
+    if (entry != null) {
       final ep = _episodeAt(lineIndex, episodeIndex);
       if (ep != null &&
           sameEpisode(
@@ -1223,7 +1306,14 @@ class AppController extends ChangeNotifier {
             urlB: entry.episodeUrl,
             titleB: entry.episodeTitle,
           )) {
-        resumeMs = entry.positionMs;
+        final saved = _resumePositionFor(
+          launch.group.sourceId,
+          launch.group.snapshot.vodId,
+          lineIndex,
+          episodeIndex,
+          entry.positionMs,
+        );
+        if (saved > 5000) resumeMs = saved;
       }
     }
     notifyListeners();
@@ -1495,6 +1585,7 @@ class AppController extends ChangeNotifier {
       }
       return;
     }
+    final detail = currentDetail!;
     final token = _beginPlaybackGeneration(preserveCatalogue: true);
     var resumeMs = player.value.position.inMilliseconds;
     final entry =
@@ -1508,7 +1599,14 @@ class AppController extends ChangeNotifier {
             titleA: episode.title,
             urlB: entry.episodeUrl,
             titleB: entry.episodeTitle)) {
-      resumeMs = entry.positionMs;
+      final saved = _resumePositionFor(
+        detail.sourceId,
+        detail.vodId,
+        lineIndex,
+        episodeIndex,
+        entry.positionMs,
+      );
+      if (saved > 5000) resumeMs = saved;
     }
     await _playCurrent(generation: token, resumeMs: resumeMs);
     if (token == _playToken && resourceOptions.isEmpty) {
@@ -1978,7 +2076,7 @@ class AppController extends ChangeNotifier {
     final token = _beginPlaybackGeneration(preserveCatalogue: true);
     episodeIndex = index.clamp(0, eps.length - 1);
     notifyListeners();
-    _persistHistory(positionMs: 0, durationMs: 0);
+    _persistHistory(positionMs: 0, durationMs: 0, syncNow: true);
     await _playCurrent(generation: token, resumeMs: 0);
     if (token == _playToken && resourceOptions.isEmpty) {
       _scheduleResourceOptions();
@@ -1993,7 +2091,7 @@ class AppController extends ChangeNotifier {
     lineIndex = index;
     episodeIndex = 0;
     notifyListeners();
-    _persistHistory(positionMs: 0, durationMs: 0);
+    _persistHistory(positionMs: 0, durationMs: 0, syncNow: true);
     await _playCurrent(generation: token, resumeMs: 0);
     if (token == _playToken && resourceOptions.isEmpty) {
       _scheduleResourceOptions();
@@ -2049,7 +2147,10 @@ class AppController extends ChangeNotifier {
     episodeIndex = eps == 0 ? 0 : episodeIndex.clamp(0, eps - 1);
     showToast('已切换到「${detail.sourceName}」');
     notifyListeners();
-    _persistHistory(positionMs: resumeMs > 5000 ? resumeMs : 0);
+    _persistHistory(
+      positionMs: resumeMs > 5000 ? resumeMs : 0,
+      syncNow: true,
+    );
     await _playCurrent(
         generation: token, resumeMs: resumeMs > 5000 ? resumeMs : 0);
     if (token != _playToken) return;
@@ -2111,6 +2212,11 @@ class AppController extends ChangeNotifier {
     if (playingPartial && target.inMilliseconds > _partialFrontierMs() - 3000) {
       _remoteSeekTarget = null;
       await _leavePartialToOnline(seekToMs: target.inMilliseconds);
+      _persistHistory(
+        positionMs: player.value.position.inMilliseconds,
+        durationMs: player.value.duration.inMilliseconds,
+        syncNow: true,
+      );
       return;
     }
     _remoteSeekTarget = target;
@@ -2125,6 +2231,11 @@ class AppController extends ChangeNotifier {
       if (_remoteSeekTarget == target) {
         _remoteSeekTarget = null;
       }
+      _persistHistory(
+        positionMs: player.value.position.inMilliseconds,
+        durationMs: player.value.duration.inMilliseconds,
+        syncNow: true,
+      );
     }
   }
 
@@ -2167,8 +2278,9 @@ class AppController extends ChangeNotifier {
   }
 
   void _onTick() {
-    if (page != AppPage.play || currentItem == null || currentDetail == null)
+    if (page != AppPage.play || currentItem == null || currentDetail == null) {
       return;
+    }
     final v = player.value;
     if (v.error != null) {
       if (_playStarted && _recoveredErrorToken != _playToken) {
@@ -2178,6 +2290,14 @@ class AppController extends ChangeNotifier {
       return;
     }
     if (!v.ready || v.seeking) return;
+    if (_playStarted && _wasPlayingForHistory && !v.playing) {
+      _persistHistory(
+        positionMs: v.position.inMilliseconds,
+        durationMs: v.duration.inMilliseconds,
+        syncNow: true,
+      );
+    }
+    _wasPlayingForHistory = v.playing;
     final pos = v.position;
     final dur = v.duration;
 
@@ -2232,7 +2352,11 @@ class AppController extends ChangeNotifier {
 
   /// Upsert the current title's history record from live state. When
   /// [positionMs]/[durationMs] are omitted the previous values are kept.
-  void _persistHistory({int? positionMs, int? durationMs}) {
+  void _persistHistory({
+    int? positionMs,
+    int? durationMs,
+    bool syncNow = false,
+  }) {
     final item = currentItem;
     if (item == null) return;
     final d = currentDetail;
@@ -2262,6 +2386,7 @@ class AppController extends ChangeNotifier {
       endingSec: endingSec,
       speed: speed,
     ));
+    if (syncNow) unawaited(cloudAccount.syncNow());
   }
 
   // --- IPTV (直播) playback -------------------------------------------------
@@ -2387,6 +2512,10 @@ class AppController extends ChangeNotifier {
       await settings.setIptvSources(c.iptvSources!);
       await settings.setIptvSelectedSourceId(c.iptvSelectedSourceId);
     }
+    if (c.accountApiUrl != null) {
+      final error = await cloudAccount.setApiUrl(c.accountApiUrl!);
+      if (error != null) throw ConfigImportException(error);
+    }
     danmaku.reloadHosts();
     iptv.reloadSources();
     await _reconfigureAndReload('配置已导入 · 正在重新加载');
@@ -2466,6 +2595,7 @@ class AppController extends ChangeNotifier {
         _persistHistory(
           positionMs: player.value.position.inMilliseconds,
           durationMs: player.value.duration.inMilliseconds,
+          syncNow: true,
         );
       }
       _stopPlayback();
@@ -2605,6 +2735,8 @@ class AppController extends ChangeNotifier {
     danmaku.dispose();
     liveProbe.dispose(); // before iptv: it borrows iptv's HTTP client
     iptv.dispose();
+    cloudAccount.removeListener(_onCloudAccountChanged);
+    cloudAccount.dispose();
     super.dispose();
   }
 }

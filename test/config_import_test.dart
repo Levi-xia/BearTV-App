@@ -21,6 +21,7 @@ void main() {
       final c = parseConfigImportPayload(payload({
         'TMDB_API_KEY': ' key ',
         'TMDB_PROXY_BASE': 'https://proxy.example',
+        'BEARTV_API_URL': 'https://api.example',
         'CMS_SITES_JSON': jsonEncode([
           site('s1', 'https://a.example/api'),
           site('s2', 'https://b.example/api'),
@@ -34,6 +35,7 @@ void main() {
 
       expect(c.tmdbApiKey, 'key');
       expect(c.tmdbProxyBase, 'https://proxy.example');
+      expect(c.accountApiUrl, 'https://api.example');
       expect(c.cmsSites!.map((s) => s.id), ['s1', 's2']);
       expect(c.selectedSourceIds, ['s2']);
       expect(c.danmakuHosts!.single.baseUrl, 'https://dm.example');
@@ -214,6 +216,11 @@ void main() {
     test('validates URL-shaped fields', () {
       expect(
         () => parseConfigImportSecrets({'TMDB_PROXY_BASE': 'proxy'}),
+        throwsA(isA<ConfigImportException>()),
+      );
+      expect(
+        () => parseConfigImportSecrets(
+            {'BEARTV_API_URL': 'https://api.example/path'}),
         throwsA(isA<ConfigImportException>()),
       );
       expect(

@@ -143,6 +143,142 @@ class HistoryEntry {
         endingSec: (j['endingSec'] as int?) ?? 0,
         speed: (j['speed'] as num?)?.toDouble() ?? 1.0,
       );
+
+  /// Canonical cloud shape shared with BearTv-Web. The extra [item] snapshot
+  /// lets TV restore its richer display card while Web ignores the field.
+  Map<String, dynamic> toCloudJson() => {
+        'id': vodId,
+        'sourceId': sourceId,
+        'sourceName': sourceName,
+        'title': item.title,
+        'cover': item.cardUrl.isNotEmpty ? item.cardUrl : item.posterUrl,
+        'lineIndex': lineIndex,
+        'episodeIndex': episodeIndex,
+        'episodeTitle': episodeTitle,
+        'url': episodeUrl,
+        'currentTime': positionMs / 1000,
+        'duration': durationMs / 1000,
+        'updatedAt': updatedAt,
+        'item': item.toJson(),
+        'skipEnabled': skipEnabled,
+        'introSec': introSec,
+        'endingSec': endingSec,
+        'speed': speed,
+        'client': 'android-tv',
+      };
+
+  factory HistoryEntry.fromCloudJson(Map<String, dynamic> j) {
+    final sourceId = (j['sourceId'] as String?)?.trim() ?? '';
+    final vodId = '${j['id'] ?? ''}'.trim();
+    final title = (j['title'] as String?)?.trim() ?? '';
+    final cover =
+        (j['cover'] as String?)?.trim() ?? (j['url'] as String?)?.trim() ?? '';
+    VodItem? display;
+    final rawItem = j['item'];
+    if (rawItem is Map) {
+      try {
+        display = VodItem.fromJson(Map<String, dynamic>.from(rawItem));
+      } catch (_) {
+        display = null;
+      }
+    }
+    display ??= VodItem(
+      id: int.tryParse(vodId) ?? vodId.hashCode,
+      mediaType: 'cms:$sourceId',
+      title: title,
+      en: '',
+      genre: (j['sourceName'] as String?) ?? '',
+      desc: '',
+      year: 0,
+      score: '—',
+      ep: 0,
+      hd: 'HD',
+      neu: false,
+      bgUrl: cover,
+      cardUrl: cover,
+      posterUrl: cover,
+    );
+    final currentTime = (j['currentTime'] as num?)?.toDouble() ?? 0;
+    final duration = (j['duration'] as num?)?.toDouble() ?? 0;
+    return HistoryEntry(
+      item: display,
+      sourceId: sourceId,
+      sourceName: (j['sourceName'] as String?) ?? '',
+      vodId: vodId,
+      lineIndex: (j['lineIndex'] as num?)?.toInt() ?? 0,
+      episodeIndex: (j['episodeIndex'] as num?)?.toInt() ?? 0,
+      episodeTitle: (j['episodeTitle'] as String?) ?? '',
+      episodeUrl: (j['url'] as String?) ?? '',
+      positionMs: (currentTime * 1000).round(),
+      durationMs: (duration * 1000).round(),
+      updatedAt: (j['updatedAt'] as num?)?.toInt() ?? 0,
+      skipEnabled: j['skipEnabled'] == true,
+      introSec: (j['introSec'] as num?)?.toInt() ?? 0,
+      endingSec: (j['endingSec'] as num?)?.toInt() ?? 0,
+      speed: (j['speed'] as num?)?.toDouble() ?? 1,
+    );
+  }
+}
+
+class CloudPlaybackProgress {
+  final double currentTime;
+  final double duration;
+  final int updatedAt;
+  final String sourceId;
+  final String vodId;
+  final int lineIndex;
+  final int episodeIndex;
+
+  const CloudPlaybackProgress({
+    required this.currentTime,
+    required this.duration,
+    required this.updatedAt,
+    required this.sourceId,
+    required this.vodId,
+    required this.lineIndex,
+    required this.episodeIndex,
+  });
+
+  int get positionMs => (currentTime * 1000).round();
+
+  Map<String, dynamic> toJson() => {
+        'currentTime': currentTime,
+        'duration': duration,
+        'updatedAt': updatedAt,
+        'sourceId': sourceId,
+        'id': vodId,
+        'lineIndex': lineIndex,
+        'episodeIndex': episodeIndex,
+      };
+
+  factory CloudPlaybackProgress.fromJson(
+    String key,
+    Map<String, dynamic> j,
+  ) {
+    final fallback = _parseProgressKey(key);
+    return CloudPlaybackProgress(
+      currentTime: (j['currentTime'] as num?)?.toDouble() ?? 0,
+      duration: (j['duration'] as num?)?.toDouble() ?? 0,
+      updatedAt: (j['updatedAt'] as num?)?.toInt() ?? 0,
+      sourceId: (j['sourceId'] as String?) ?? fallback.$1,
+      vodId: (j['id'] as String?)?.trim() ?? fallback.$2,
+      lineIndex: (j['lineIndex'] as num?)?.toInt() ?? fallback.$3,
+      episodeIndex: (j['episodeIndex'] as num?)?.toInt() ?? fallback.$4,
+    );
+  }
+}
+
+(String, String, int, int) _parseProgressKey(String key) {
+  final parts = key.split('_');
+  if (parts.length < 4) return ('', '', 0, 0);
+  final episode = int.tryParse(parts.last) ?? 0;
+  final line = int.tryParse(parts[parts.length - 2]) ?? 0;
+  return (
+    parts.first,
+    parts.sublist(1, parts.length - 2).join('_'),
+    line,
+    episode,
+  );
 }
 
 /// Watch history + resume progress + per-resource skip/speed memory, persisted in
@@ -160,9 +296,25 @@ class HistoryStore {
   static bool _hiveReady = false;
 
   Box<String>? _box;
+  bool _cloudMode = false;
+  final Map<String, CloudPlaybackProgress> _cloudProgress = {};
+  final Set<String> _dirtyHistory = {};
+  final Set<String> _dirtyProgress = {};
+  final Set<String> _dirtyDeletes = {};
+  void Function()? onChanged;
+
+  bool get isCloudMode => _cloudMode;
+  static String progressKey(
+    String sourceId,
+    String vodId,
+    int lineIndex,
+    int episodeIndex,
+  ) =>
+      '${sourceId.trim()}_${vodId.trim()}_${lineIndex}_$episodeIndex';
 
   /// Most-recent first, deduped by canonical resource key.
   final List<HistoryEntry> _entries = [];
+  List<HistoryEntry> _localEntries = [];
 
   List<HistoryEntry> get entries => List.unmodifiable(_entries);
 
@@ -196,23 +348,149 @@ class HistoryStore {
         _hiveReady = true;
       }
       _box = await Hive.openBox<String>(_boxName);
-      final parsed = <HistoryEntry>[];
-      for (final raw in _box!.values) {
-        try {
-          parsed.add(
-              HistoryEntry.fromJson(jsonDecode(raw) as Map<String, dynamic>));
-        } catch (_) {
-          // Skip a corrupt record rather than failing the whole load.
-        }
-      }
-      // Box iteration order isn't guaranteed; present most-recent first.
-      parsed.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-      _entries
-        ..clear()
-        ..addAll(parsed.take(max));
+      await _loadLocalEntries();
     } catch (_) {
       // No Hive channel (tests / unsupported host): start empty, in-memory.
       _box = null;
+    }
+  }
+
+  Future<void> _loadLocalEntries() async {
+    final box = _box;
+    if (box == null) {
+      _entries
+        ..clear()
+        ..addAll(_localEntries);
+      return;
+    }
+    final parsed = <HistoryEntry>[];
+    for (final raw in box.values) {
+      try {
+        parsed.add(
+            HistoryEntry.fromJson(jsonDecode(raw) as Map<String, dynamic>));
+      } catch (_) {
+        // Skip a corrupt record rather than failing the whole load.
+      }
+    }
+    // Box iteration order isn't guaranteed; present most-recent first.
+    parsed.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    _entries
+      ..clear()
+      ..addAll(parsed.take(max));
+    _localEntries = List<HistoryEntry>.from(_entries);
+  }
+
+  Future<void> setCloudMode(bool enabled) async {
+    if (_cloudMode == enabled) return;
+    _cloudMode = enabled;
+    _dirtyHistory.clear();
+    _dirtyProgress.clear();
+    _dirtyDeletes.clear();
+    _cloudProgress.clear();
+    if (enabled) {
+      _entries.clear();
+    } else {
+      await _loadLocalEntries();
+    }
+  }
+
+  void replaceCloudState(
+    List<dynamic> history,
+    Map<String, dynamic> progress,
+  ) {
+    final parsed = <HistoryEntry>[];
+    for (final raw in history) {
+      if (raw is! Map) continue;
+      try {
+        final entry =
+            HistoryEntry.fromCloudJson(Map<String, dynamic>.from(raw));
+        if (entry.sourceId.isNotEmpty && entry.vodId.isNotEmpty) {
+          parsed.add(entry);
+        }
+      } catch (_) {
+        // Ignore one corrupt cloud record.
+      }
+    }
+    parsed.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    _entries
+      ..clear()
+      ..addAll(parsed.take(max));
+    _cloudProgress.clear();
+    for (final item in parsed) {
+      if (item.positionMs > 0) {
+        _cloudProgress[progressKey(
+          item.sourceId,
+          item.vodId,
+          item.lineIndex,
+          item.episodeIndex,
+        )] = CloudPlaybackProgress(
+          currentTime: item.positionMs / 1000,
+          duration: item.durationMs / 1000,
+          updatedAt: item.updatedAt,
+          sourceId: item.sourceId,
+          vodId: item.vodId,
+          lineIndex: item.lineIndex,
+          episodeIndex: item.episodeIndex,
+        );
+      }
+    }
+    for (final entry in progress.entries) {
+      if (entry.value is! Map) continue;
+      try {
+        _cloudProgress[entry.key] = CloudPlaybackProgress.fromJson(
+            entry.key, Map<String, dynamic>.from(entry.value as Map));
+      } catch (_) {
+        // Ignore one corrupt progress row.
+      }
+    }
+    _dirtyHistory.clear();
+    _dirtyProgress.clear();
+    _dirtyDeletes.clear();
+  }
+
+  void mergeCloudState(
+    List<dynamic> history,
+    Map<String, dynamic> progress,
+  ) {
+    final merged = {for (final entry in _entries) entry.key: entry};
+    for (final raw in history) {
+      if (raw is! Map) continue;
+      try {
+        final incoming =
+            HistoryEntry.fromCloudJson(Map<String, dynamic>.from(raw));
+        if (incoming.sourceId.isEmpty || incoming.vodId.isEmpty) continue;
+        if (_dirtyDeletes.contains(incoming.key)) continue;
+        final current = merged[incoming.key];
+        if (current == null || incoming.updatedAt >= current.updatedAt) {
+          merged[incoming.key] = incoming;
+        }
+      } catch (_) {
+        // Ignore one corrupt cloud record.
+      }
+    }
+    _entries
+      ..clear()
+      ..addAll(merged.values.toList()
+        ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt)));
+    if (_entries.length > max) _entries.removeRange(max, _entries.length);
+    for (final entry in progress.entries) {
+      if (entry.value is! Map) continue;
+      if (_dirtyDeletes.any((deleted) {
+        final base = deleted.replaceFirst('::', '_');
+        return entry.key == base || entry.key.startsWith('${base}_');
+      })) {
+        continue;
+      }
+      try {
+        final incoming = CloudPlaybackProgress.fromJson(
+            entry.key, Map<String, dynamic>.from(entry.value as Map));
+        final current = _cloudProgress[entry.key];
+        if (current == null || incoming.updatedAt >= current.updatedAt) {
+          _cloudProgress[entry.key] = incoming;
+        }
+      } catch (_) {
+        // Ignore one corrupt progress row.
+      }
     }
   }
 
@@ -234,11 +512,30 @@ class HistoryStore {
 
     // Best-effort persistence; the in-memory copy stays authoritative.
     final box = _box;
-    if (box != null) {
+    if (!_cloudMode && box != null) {
       box.put(key, jsonEncode(stamped.toJson()));
       for (final k in evicted) {
         box.delete(k);
       }
+      _localEntries = List<HistoryEntry>.from(_entries);
+    } else if (!_cloudMode) {
+      _localEntries = List<HistoryEntry>.from(_entries);
+    }
+    if (_cloudMode) {
+      _dirtyHistory.add(key);
+      final pKey = progressKey(stamped.sourceId, stamped.vodId,
+          stamped.lineIndex, stamped.episodeIndex);
+      _cloudProgress[pKey] = CloudPlaybackProgress(
+        currentTime: stamped.positionMs / 1000,
+        duration: stamped.durationMs / 1000,
+        updatedAt: stamped.updatedAt,
+        sourceId: stamped.sourceId,
+        vodId: stamped.vodId,
+        lineIndex: stamped.lineIndex,
+        episodeIndex: stamped.episodeIndex,
+      );
+      _dirtyProgress.add(pKey);
+      onChanged?.call();
     }
   }
 
@@ -249,7 +546,96 @@ class HistoryStore {
     final before = _entries.length;
     _entries.removeWhere((e) => e.key == key);
     if (_entries.length == before) return false;
-    _box?.delete(key);
+    if (!_cloudMode) {
+      _box?.delete(key);
+      _localEntries = List<HistoryEntry>.from(_entries);
+    }
+    if (_cloudMode) {
+      _dirtyDeletes.add(key);
+      _dirtyHistory.remove(key);
+      final base = key.replaceFirst('::', '_');
+      _cloudProgress.removeWhere(
+          (progress, _) => progress == base || progress.startsWith('${base}_'));
+      _dirtyProgress.removeWhere(
+          (progress) => progress == base || progress.startsWith('${base}_'));
+      onChanged?.call();
+    }
     return true;
+  }
+
+  CloudPlaybackProgress? progressFor(
+    String sourceId,
+    String vodId,
+    int lineIndex,
+    int episodeIndex,
+  ) =>
+      _cloudMode
+          ? _cloudProgress[
+              progressKey(sourceId, vodId, lineIndex, episodeIndex)]
+          : null;
+
+  List<HistoryEntry> pendingHistory({int limit = 15}) => [
+        for (final key in _dirtyHistory)
+          if (entryFor(key) case final entry?) entry,
+      ].take(limit).toList();
+
+  Map<String, CloudPlaybackProgress> pendingProgress({int limit = 15}) {
+    final out = <String, CloudPlaybackProgress>{};
+    for (final key in _dirtyProgress) {
+      final value = _cloudProgress[key];
+      if (value != null) out[key] = value;
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  List<String> get pendingDeletes => [
+        for (final key in _dirtyDeletes)
+          if (!_entries.any((entry) => entry.key == key)) key,
+      ];
+
+  bool get hasPendingChanges =>
+      _dirtyHistory.isNotEmpty ||
+      _dirtyProgress.isNotEmpty ||
+      _dirtyDeletes.isNotEmpty;
+
+  void acknowledge({
+    Iterable<String> history = const [],
+    Iterable<String> progress = const [],
+    Iterable<String> deletes = const [],
+  }) {
+    _dirtyHistory.removeAll(history);
+    _dirtyProgress.removeAll(progress);
+    _dirtyDeletes.removeAll(deletes);
+  }
+
+  List<HistoryEntry> get importableSnapshot =>
+      _entries.map((entry) => entry).toList();
+
+  void importLocalEntries(List<HistoryEntry> local) {
+    for (final entry in local) {
+      if (entry.sourceId.isEmpty || entry.vodId.isEmpty) continue;
+      final current = entryFor(entry.key);
+      if (current == null || entry.updatedAt > current.updatedAt) {
+        _entries.removeWhere((item) => item.key == entry.key);
+        _entries.add(entry);
+        _dirtyHistory.add(entry.key);
+        final key = progressKey(
+            entry.sourceId, entry.vodId, entry.lineIndex, entry.episodeIndex);
+        _cloudProgress[key] = CloudPlaybackProgress(
+          currentTime: entry.positionMs / 1000,
+          duration: entry.durationMs / 1000,
+          updatedAt: entry.updatedAt,
+          sourceId: entry.sourceId,
+          vodId: entry.vodId,
+          lineIndex: entry.lineIndex,
+          episodeIndex: entry.episodeIndex,
+        );
+        _dirtyProgress.add(key);
+      }
+    }
+    _entries.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    if (_entries.length > max) _entries.removeRange(max, _entries.length);
+    onChanged?.call();
   }
 }

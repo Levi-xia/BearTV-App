@@ -308,6 +308,34 @@ void main() {
     expect(c.player.value.position.inMilliseconds, _saved.positionMs);
   });
 
+  test('cloud progress for the selected episode overrides rail position',
+      () async {
+    final c = _controller(
+      vod: FakeVod({'1': _detailA}),
+      recordedSourceGrace: Duration.zero,
+    );
+    addTearDown(c.dispose);
+    await c.init();
+    await _seedSites(c);
+    await c.history.setCloudMode(true);
+    c.history.replaceCloudState(
+      [
+        _saved.copyWith(positionMs: 0, durationMs: 0).toCloudJson(),
+      ],
+      {
+        'a_1_0_5': {
+          'currentTime': 123,
+          'duration': 1800,
+          'updatedAt': 1770000000000,
+        },
+      },
+    );
+
+    await c.openHistory(c.history.entryForResource('a', '1')!);
+
+    expect(c.player.value.position.inMilliseconds, 123000);
+  });
+
   test('history with a missing source id explains why it cannot play',
       () async {
     final c = _controller(vod: FakeVod({'1': _detailA}));

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -60,10 +62,12 @@ class _BearTvAppState extends State<BearTvApp> with WidgetsBindingObserver {
       case AppLifecycleState.paused:
       case AppLifecycleState.hidden:
         _controller.downloads.handleAppBackgrounded();
+        unawaited(_controller.cloudAppBackgrounded());
       case AppLifecycleState.detached:
         _controller.downloads.handleAppDetached();
       case AppLifecycleState.resumed:
         _controller.downloads.handleAppForegrounded();
+        unawaited(_controller.cloudAppForegrounded());
       case AppLifecycleState.inactive:
         break;
     }

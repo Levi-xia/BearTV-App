@@ -46,4 +46,9 @@ class Env {
     'IPTV_PLAYLIST_NAME',
     defaultValue: '默认直播源',
   );
+
+  /// BearTV unified backend origin, e.g. `https://beartv-api.example.com`.
+  /// Keep production values in the gitignored `secrets.json`; users can also
+  /// enter the origin in Settings or configure it through Config Import.
+  static const String beartvApiUrl = String.fromEnvironment('BEARTV_API_URL');
 }

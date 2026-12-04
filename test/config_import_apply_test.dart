@@ -39,6 +39,7 @@ void main() {
 
     await c.applyConfigImport(parseConfigImportSecrets({
       'TMDB_API_KEY': 'new-key',
+      'BEARTV_API_URL': 'https://api.example',
       'CMS_SITES_JSON': [
         {'id': 's1', 'name': '源1', 'api': 'https://a.example/api'},
       ],
@@ -48,6 +49,7 @@ void main() {
     }));
 
     expect(settings.tmdbApiKey, 'new-key');
+    expect(settings.accountApiUrl, 'https://api.example');
     // Not mentioned by the payload: untouched.
     expect(settings.proxyEnabled, isFalse);
     expect(settings.proxyBase, SettingsStore.defaultProxyBase);

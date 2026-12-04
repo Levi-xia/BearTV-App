@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../core/app_controller.dart';
 import '../core/app_scope.dart';
 import '../core/theme.dart';
 import '../core/update_controller.dart';
@@ -8,6 +11,7 @@ import '../data/config_import.dart';
 import '../data/danmaku/danmaku_models.dart';
 import '../data/vod/cms_models.dart';
 import '../data/vod/cms_speed_test.dart';
+import '../widgets/account_entry.dart';
 import '../widgets/chips.dart';
 import '../widgets/focus_fx.dart';
 import '../widgets/focusable.dart';
@@ -25,6 +29,8 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   bool _obscure = true;
+  final FocusNode _backendFocusNode = FocusNode(debugLabel: 'settingsBackend');
+  AppController? _registeredApp;
 
   /// The advanced panel (TMDB Key + network proxy) starts collapsed — most
   /// users never touch these, so they're tucked away below the source config.
@@ -52,7 +58,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   void dispose() {
+    if (_registeredApp?.backendSettingsFocusNode == _backendFocusNode) {
+      _registeredApp!.backendSettingsFocusNode = null;
+    }
     _pageScope.dispose();
+    _backendFocusNode.dispose();
     super.dispose();
   }
 
@@ -104,7 +114,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
     if (curRow == -1) return;
     final target = forward ? curRow + 1 : curRow - 1;
-    if (target < 0 || target >= rows.length) return;
+    if (target < 0) {
+      AppScope.read(context).focusSettingsTool();
+      return;
+    }
+    if (target >= rows.length) return;
     rows[target].first.requestFocus();
   }
 
@@ -261,6 +275,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final overlay = _activeOverlay();
+    _registeredApp = AppScope.of(context);
+    _registeredApp!.backendSettingsFocusNode = _backendFocusNode;
     // TV D-pad model for this mixed layout (full-width fields, horizontal
     // button rows, and a Wrap of source chips): Down/Up move by *row*,
     // Left/Right move within a row. See [_moveByRow] for why neither pure
@@ -314,7 +330,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               _sectionCard(
                                 title: '配置导入',
                                 subtitle:
-                                    '从地址一键导入 TMDB、资源站、直播源与弹幕源配置。导入会覆盖地址中包含的配置项，未包含的项目保持不变。',
+                                    '从地址一键导入 BearTV 后端、TMDB、资源站、直播源与弹幕源配置。导入会覆盖地址中包含的配置项，未包含的项目保持不变。',
                                 child: _ConfigTransferSection(
                                     onImport: _openImport),
                               ),
@@ -347,6 +363,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 subtitle:
                                     '开启后使用设备自带输入法：搜索页为原生输入框，选中后按「确定」呼出系统键盘（可用你熟悉的中文输入）。关闭则使用内置离线拼音键盘。',
                                 child: const _SearchImeSection(),
+                              ),
+                              const SizedBox(height: 22),
+                              _sectionCard(
+                                title: 'BearTV 后端',
+                                subtitle:
+                                    '用于账号登录与云端播放记录。登录和账号操作在右上角头像入口；TV 端不连接一起看房间。',
+                                child: _CloudBackendSection(
+                                  focusNode: _backendFocusNode,
+                                ),
                               ),
                               const SizedBox(height: 22),
                               _sectionCard(
@@ -537,11 +562,95 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 }
 
+class _CloudBackendSection extends StatefulWidget {
+  const _CloudBackendSection({required this.focusNode});
+
+  final FocusNode focusNode;
+
+  @override
+  State<_CloudBackendSection> createState() => _CloudBackendSectionState();
+}
+
+class _CloudBackendSectionState extends State<_CloudBackendSection> {
+  String _draft = '';
+  bool _initialized = false;
+  bool _saving = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_initialized) return;
+    _draft = AppScope.read(context).cloudAccount.accountApiUrl;
+    _initialized = true;
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    final app = AppScope.read(context);
+    setState(() => _saving = true);
+    final error = await app.saveAccountApiUrl(_draft);
+    if (!mounted) return;
+    setState(() {
+      _saving = false;
+      if (error == null) _draft = app.cloudAccount.accountApiUrl;
+    });
+    app.showToast(error ?? '后端地址已保存');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final configured = app.cloudAccount.accountApiUrl.isNotEmpty;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const _SubLabel('后端地址'),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: DirectInputField(
+                initialValue: _draft,
+                hint: '未配置（点击填写统一后端 origin）',
+                focusNode: widget.focusNode,
+                onChanged: (value) => setState(() => _draft = value),
+                onSubmitted: (_) => unawaited(_save()),
+              ),
+            ),
+            const SizedBox(width: 14),
+            _Btn(
+              label: _saving ? '保存中…' : '保存',
+              primary: true,
+              onPressed: _saving ? () {} : () => unawaited(_save()),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Text(
+          configured && app.cloudAccount.signedIn
+              ? '已配置。修改或清空后端地址前，请先通过右上角头像退出登录。'
+              : configured
+                  ? '已配置。点击右上角头像登录。'
+                  : '未配置。点击右上角头像时会引导到这里填写。',
+          style: const TextStyle(
+            fontSize: 15,
+            color: AppColors.textDim,
+            fontFamilyFallback: kFontFallback,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 /// A D-pad-focusable faux input: shows the current value (or hint) and opens the
 /// on-screen keyboard when activated. Replaces native TextFields on this page.
 class _ValueField extends StatelessWidget {
-  const _ValueField(
-      {required this.value, required this.hint, required this.onPressed});
+  const _ValueField({
+    required this.value,
+    required this.hint,
+    required this.onPressed,
+  });
   final String value;
   final String hint;
   final VoidCallback onPressed;
@@ -1312,8 +1421,7 @@ class _ConfigTransferSection extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        _Btn(
-            label: '导入配置', primary: true, autofocus: true, onPressed: onImport),
+        _Btn(label: '导入配置', primary: true, onPressed: onImport),
       ],
     );
   }

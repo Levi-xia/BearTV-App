@@ -8,6 +8,7 @@ import '../core/app_controller.dart';
 import '../core/app_scope.dart';
 import '../core/theme.dart';
 import '../data/nav_config.dart';
+import 'account_entry.dart';
 import 'focus_fx.dart';
 import 'focusable.dart';
 
@@ -358,6 +359,8 @@ class _Tools extends StatefulWidget {
 
 class _ToolsState extends State<_Tools> {
   final _searchNode = FocusNode(debugLabel: 'headerSearch');
+  final _settingsNode = FocusNode(debugLabel: 'headerSettings');
+  final _accountNode = FocusNode(debugLabel: 'headerAccount');
   AppController? _app;
 
   @override
@@ -365,7 +368,15 @@ class _ToolsState extends State<_Tools> {
     if (_app?.searchToolFocusNode == _searchNode) {
       _app!.searchToolFocusNode = null;
     }
+    if (_app?.settingsToolFocusNode == _settingsNode) {
+      _app!.settingsToolFocusNode = null;
+    }
+    if (_app?.accountToolFocusNode == _accountNode) {
+      _app!.accountToolFocusNode = null;
+    }
     _searchNode.dispose();
+    _settingsNode.dispose();
+    _accountNode.dispose();
     super.dispose();
   }
 
@@ -374,6 +385,8 @@ class _ToolsState extends State<_Tools> {
     final app = AppScope.of(context);
     _app = app;
     app.searchToolFocusNode = _searchNode;
+    app.settingsToolFocusNode = _settingsNode;
+    app.accountToolFocusNode = _accountNode;
     // On the player page the search/settings entries are irrelevant and only
     // clutter the overlay, so show just the clock there.
     final showEntries = app.page != AppPage.play;
@@ -386,7 +399,27 @@ class _ToolsState extends State<_Tools> {
               focusNode: _searchNode,
               onPressed: () => app.openSearch()),
           const SizedBox(width: 14),
-          _RoundTool(icon: '⚙', onPressed: () => app.openSettings()),
+          _RoundTool(
+              icon: '⚙',
+              focusNode: _settingsNode,
+              onPressed: () => app.openSettings()),
+          const SizedBox(width: 14),
+          Focusable(
+            focusNode: _accountNode,
+            onPressed: () => unawaited(showAccountEntry(context)),
+            onKeyEvent: (node, event) {
+              if ((event is KeyDownEvent || event is KeyRepeatEvent) &&
+                  event.logicalKey == LogicalKeyboardKey.arrowDown &&
+                  app.focusActiveTab()) {
+                return KeyEventResult.handled;
+              }
+              return KeyEventResult.ignored;
+            },
+            builder: (context, focused) => FocusFx.scale(
+              focused,
+              accountAvatar(app, focused: focused),
+            ),
+          ),
           const SizedBox(width: 14),
         ],
         const _Clock(),

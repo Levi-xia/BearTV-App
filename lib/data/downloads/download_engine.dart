@@ -58,8 +58,9 @@ class DownloadProgress {
   });
 
   double get fraction {
-    if (totalSegments > 0)
+    if (totalSegments > 0) {
       return (doneSegments / totalSegments).clamp(0.0, 1.0);
+    }
     if (totalBytes > 0) {
       return (receivedBytes / totalBytes).clamp(0.0, 1.0);
     }

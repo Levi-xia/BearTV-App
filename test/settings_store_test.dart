@@ -15,6 +15,27 @@ void main() {
   const comB = CmsSite(id: 'b', name: '源B', api: 'https://b.example/api');
   const mineCms = CmsSite(id: 'mine', name: '我的源', api: 'http://mine/api');
 
+  test('non-empty build account URL overwrites an explicitly empty saved URL',
+      () async {
+    final store = MemoryKeyValueStore({'accountApiUrl': ''});
+    final settings = SettingsStore(
+      store: store,
+      seededAccountApiUrl: 'https://api.example/',
+    );
+    await settings.init();
+    expect(settings.accountApiUrl, 'https://api.example');
+    expect(store.getString('accountApiUrl'), 'https://api.example/');
+  });
+
+  test('empty build account URL preserves the manually saved value', () async {
+    final store = MemoryKeyValueStore({'accountApiUrl': ''});
+    final settings = SettingsStore(store: store, seededAccountApiUrl: '');
+    await settings.init();
+    expect(settings.accountApiUrl, isEmpty);
+    await settings.setAccountApiUrl('https://manual.example');
+    expect(settings.accountApiUrl, 'https://manual.example');
+  });
+
   SettingsStore cmsStore({
     List<CmsSite> seed = const [],
     List<String>? selected,
