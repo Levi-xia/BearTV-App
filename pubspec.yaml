@@ -1,9 +1,9 @@
-# Compatibility manifest for TV clients that read the repository root version
-# before the monorepo migration. Keep its version equal to apps/tv/pubspec.yaml.
+# Compatibility manifest for TV clients that read the repository root version.
+# Keep it equal to apps/tv/pubspec.yaml when releasing the TV app.
 name: beartv_clients
 description: BearTV client monorepo version manifest.
 publish_to: none
-version: 0.2.1+24
+version: 0.2.2+25
 
 environment:
   sdk: ">=3.3.0 <4.0.0"

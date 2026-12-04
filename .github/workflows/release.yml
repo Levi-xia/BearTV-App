@@ -22,10 +22,10 @@ jobs:
         working-directory: apps/tv
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -39,6 +39,16 @@ jobs:
 
       - name: Install dependencies
         run: flutter pub get
+
+      # The repository keeps a mainland-China Gradle mirror for local builds.
+      # GitHub-hosted runners are more reliable with Gradle's official source.
+      - name: Use official Gradle distribution in CI
+        run: |
+          sed -i \
+            's#https\\://mirrors.cloud.tencent.com/gradle/#https\\://services.gradle.org/distributions/#' \
+            android/gradle/wrapper/gradle-wrapper.properties
+          grep -F 'services.gradle.org/distributions/gradle-9.3.1-all.zip' \
+            android/gradle/wrapper/gradle-wrapper.properties
 
       # Guard: secrets must never be committed. CI intentionally builds with the
       # empty defaults from secrets.example.json, so published APKs stay clean.
@@ -81,9 +91,16 @@ jobs:
         id: ver
         run: |
           VERSION=$(grep '^version:' pubspec.yaml | sed 's/version:[[:space:]]*//' | tr -d ' ')
-          ROOT_VERSION=$(grep '^version:' "$GITHUB_WORKSPACE/pubspec.yaml" | sed 's/version:[[:space:]]*//' | tr -d ' ')
-          if [ "$VERSION" != "$ROOT_VERSION" ]; then
-            echo "::error::apps/tv/pubspec.yaml ($VERSION) and compatibility root pubspec.yaml ($ROOT_VERSION) must match."
+          BASE_VERSION="${VERSION%%+*}"
+          if [ -f "$GITHUB_WORKSPACE/pubspec.yaml" ]; then
+            ROOT_VERSION=$(grep '^version:' "$GITHUB_WORKSPACE/pubspec.yaml" | sed 's/version:[[:space:]]*//' | tr -d ' ')
+            if [ "$VERSION" != "$ROOT_VERSION" ]; then
+              echo "::error::apps/tv/pubspec.yaml ($VERSION) and legacy root pubspec.yaml ($ROOT_VERSION) must match while the compatibility file exists."
+              exit 1
+            fi
+          fi
+          if [ "v$BASE_VERSION" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Release tag $GITHUB_REF_NAME does not match TV version $VERSION."
             exit 1
           fi
           echo "full=${VERSION}" >> "$GITHUB_OUTPUT"

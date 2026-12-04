@@ -3,10 +3,11 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
-/// The version the repository's `main` branch currently declares. `pubspec.yaml`
-/// on GitHub is the source of truth for "is there a newer version"; the APK
-/// itself is fetched from the matching GitHub release (`v<baseVersion>` tag,
-/// `--split-per-abi` naming), see [GitHubReleaseChecker.apkDownloadUrls].
+/// The version the repository's `main` branch currently declares. The TV
+/// `pubspec.yaml` on GitHub is the source of truth for "is there a newer
+/// version"; the APK itself is fetched from the matching GitHub release
+/// (`v<baseVersion>` tag, `--split-per-abi` naming), see
+/// [GitHubReleaseChecker.apkDownloadUrls].
 class ReleaseInfo {
   const ReleaseInfo({required this.version});
 
@@ -83,18 +84,22 @@ class GitHubReleaseChecker {
     http.Client? client,
     this.repository = 'Levi-xia/BearTV-App',
     this.branch = 'main',
+    this.pubspecPath = 'apps/tv/pubspec.yaml',
   }) : _client = client ?? http.Client();
 
   final http.Client _client;
   final String repository;
   final String branch;
 
-  /// pubspec.yaml sources, tried in order. jsDelivr mirrors GitHub repos on a
+  /// Repository-relative path of the TV pubspec.
+  final String pubspecPath;
+
+  /// TV pubspec sources, tried in order. jsDelivr mirrors GitHub repos on a
   /// CDN that is reachable from mainland China; it may lag the push by a few
   /// minutes to hours, which only delays detecting a bump.
   List<String> get pubspecUrls => [
-        'https://raw.githubusercontent.com/$repository/$branch/pubspec.yaml',
-        'https://cdn.jsdelivr.net/gh/$repository@$branch/pubspec.yaml',
+        'https://raw.githubusercontent.com/$repository/$branch/$pubspecPath',
+        'https://cdn.jsdelivr.net/gh/$repository@$branch/$pubspecPath',
       ];
 
   /// APK download candidates for [info]'s tag and [abi], tried in order.

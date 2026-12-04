@@ -384,7 +384,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               _sectionCard(
                                 title: '版本更新',
                                 subtitle:
-                                    '检查仓库 main 分支 pubspec.yaml 声明的版本；发现新版本时按当前设备架构下载对应 APK，下载完成后交给系统安装器完成更新。',
+                                    '检查仓库 main 分支 apps/tv/pubspec.yaml 声明的版本；发现新版本时按当前设备架构下载对应 APK，下载完成后交给系统安装器完成更新。',
                                 child: const _UpdaterSection(),
                               ),
                               const SizedBox(height: 22),

@@ -50,7 +50,7 @@ void main() {
         expect(
             req.url.toString(),
             'https://raw.githubusercontent.com/'
-            'Levi-xia/BearTV-App/main/pubspec.yaml');
+            'Levi-xia/BearTV-App/main/apps/tv/pubspec.yaml');
         return http.Response(
           'name: bear_tv\n'
           'publish_to: \'none\'\n'
@@ -70,6 +70,11 @@ void main() {
         if (req.url.host == 'raw.githubusercontent.com') {
           throw http.ClientException('blocked');
         }
+        expect(
+          req.url.toString(),
+          'https://cdn.jsdelivr.net/gh/'
+          'Levi-xia/BearTV-App@main/apps/tv/pubspec.yaml',
+        );
         return http.Response('version: 0.1.4+4\n', 200);
       });
       final info = await GitHubReleaseChecker(client: client).fetchLatest();
