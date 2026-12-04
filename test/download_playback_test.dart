@@ -168,6 +168,12 @@ const _site = CmsSite(
   api: 'https://src1.example/api.php/provide/vod',
 );
 
+const _site2 = CmsSite(
+  id: 'src2',
+  name: '源二',
+  api: 'https://src2.example/api.php/provide/vod',
+);
+
 const _item = VodItem(
   id: 7,
   mediaType: 'tv',
@@ -447,6 +453,31 @@ void main() {
     expect(player.opened.last, endsWith('index.m3u8'));
     // Progress was restored from history.
     expect(c.history.entryFor(_item.key)!.positionMs, 120000);
+  });
+
+  test('another source history card does not open this source cache', () async {
+    await setUpController(
+      cachedEpisodes: [0],
+      withHistory: false,
+      vod: _OtherVod(),
+    );
+    await c.settings.setCmsSites([_site, _site2]);
+    await c.settings.setSelectedSourceIds(['src1', 'src2']);
+
+    c.history.put(const HistoryEntry(
+      item: _item,
+      sourceId: 'src2',
+      sourceName: '源二',
+      vodId: 'vod9',
+      episodeTitle: '第1集',
+      episodeUrl: 'https://other.test/ep0.m3u8',
+    ));
+
+    await c.openHistory(c.history.entryForResource('src2', 'vod9')!);
+
+    expect(c.playingFromCache, isFalse);
+    expect(c.currentDetail!.sourceId, 'src2');
+    expect(player.opened.last, 'https://other.test/ep0.m3u8');
   });
 
   test('changing episodes does not discard a pending catalogue refresh',

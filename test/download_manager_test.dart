@@ -606,6 +606,38 @@ void main() {
     expect(ep2, isNull);
   });
 
+  test('a history record never opens a cache from another source', () async {
+    await manager.enqueue(_request(episodes: [0]));
+    await pumpEventQueue();
+    await engine.complete(engine.started.single.id);
+
+    final sameSource = manager.launchFor(
+      item: _item,
+      entry: const HistoryEntry(
+        item: _item,
+        sourceId: 'src1',
+        sourceName: '源一',
+        vodId: 'vod1',
+        episodeTitle: '第1集',
+        episodeUrl: 'https://cdn.test/1/ep0.m3u8',
+      ),
+    );
+    expect(sameSource!.group.key, 'src1:vod1');
+
+    final otherSource = manager.launchFor(
+      item: _item,
+      entry: const HistoryEntry(
+        item: _item,
+        sourceId: 'src2',
+        sourceName: '源二',
+        vodId: 'vod2',
+        episodeTitle: '第1集',
+        episodeUrl: 'https://cdn.test/2/ep0.m3u8',
+      ),
+    );
+    expect(otherSource, isNull);
+  });
+
   test('fresh launchFor requires the first episode to be cached', () async {
     await manager.enqueue(_request(episodes: [1]));
     await pumpEventQueue();

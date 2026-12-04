@@ -798,33 +798,29 @@ class DownloadManager extends ChangeNotifier {
   /// Never switches a whole show to a downloaded source because other episodes
   /// happen to be cached.
   DownloadLaunch? launchFor({required VodItem item, HistoryEntry? entry}) {
-    final recordedGroup =
-        entry == null ? null : '${entry.sourceId}:${entry.vodId}';
-    final candidates = <DownloadGroup>[];
-    for (final group in groups) {
-      final sameTitle = group.tasks.any((t) => t.itemKey == item.key);
-      final sameRecorded = recordedGroup != null && group.key == recordedGroup;
-      if (sameTitle || sameRecorded) candidates.add(group);
-    }
-    if (candidates.isEmpty) return null;
-
     if (entry != null && entry.vodId.isNotEmpty) {
-      for (final group in candidates) {
+      final recordedGroup = '${entry.sourceId}:${entry.vodId}';
+      for (final group in groups) {
+        if (group.key != recordedGroup) continue;
         final loc = locateEpisode(
           group.snapshot,
           episodeUrl: entry.episodeUrl,
           episodeTitle: entry.episodeTitle,
           episodeIndex: entry.episodeIndex,
         );
-        if (loc == null) continue;
+        if (loc == null) return null;
         final task =
             _completedForLocation(group, loc.lineIndex, loc.episodeIndex);
-        if (task != null) return DownloadLaunch(group: group, task: task);
+        return task == null ? null : DownloadLaunch(group: group, task: task);
       }
       return null;
     }
 
     // Fresh open: only a cached first episode is safe to auto-select.
+    final candidates = [
+      for (final group in groups)
+        if (group.tasks.any((task) => task.itemKey == item.key)) group,
+    ];
     for (final group in candidates) {
       final task = _completedForLocation(group, 0, 0);
       if (task != null) return DownloadLaunch(group: group, task: task);
