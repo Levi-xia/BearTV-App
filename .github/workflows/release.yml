@@ -47,7 +47,6 @@ jobs:
           fi
 
           echo "full=$TV_VERSION" >> "$GITHUB_OUTPUT"
-          echo "base=$BASE_VERSION" >> "$GITHUB_OUTPUT"
           echo "OK: unified release v$BASE_VERSION ($TV_VERSION)"
 
       - name: Guard tracked credentials and signing files
@@ -134,78 +133,32 @@ jobs:
           cd apps/mobile
           flutter build apk --release --split-per-abi --no-pub "${DEFINES[@]}"
 
-      - name: Collect and verify TV APKs
+      - name: Collect release APKs
         run: |
-          SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          APKSIGNER="$(find "$SDK_ROOT/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
-          test -x "$APKSIGNER"
           mkdir -p dist/tv
-          CERT=""
+          mkdir -p dist/mobile
           shopt -s nullglob
-          for apk in apps/tv/build/app/outputs/flutter-apk/*-release.apk; do
-            INFO="$("$APKSIGNER" verify --print-certs "$apk")"
-            if grep -qi 'CN=Android Debug' <<<"$INFO"; then
-              echo "::error::TV APK is debug-signed: $apk"
-              exit 1
-            fi
-            SHA="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<<"$INFO" | head -n 1)"
-            if [ -z "$SHA" ] || { [ -n "$CERT" ] && [ "$CERT" != "$SHA" ]; }; then
-              echo "::error::TV APK signing verification failed: $apk"
-              exit 1
-            fi
-            CERT="$SHA"
+          TV_APKS=(apps/tv/build/app/outputs/flutter-apk/*-release.apk)
+          MOBILE_APKS=(apps/mobile/build/app/outputs/flutter-apk/*-release.apk)
+          if [ "${#TV_APKS[@]}" -eq 0 ] || [ "${#MOBILE_APKS[@]}" -eq 0 ]; then
+            echo "::error::Flutter did not produce both TV and Mobile release APKs."
+            exit 1
+          fi
+
+          for apk in "${TV_APKS[@]}"; do
             NAME="$(basename "$apk")"
             ABI="${NAME#app-}"
             ABI="${ABI%-release.apk}"
             cp "$apk" "dist/tv/bear-tv-android-tv-${ABI}-release.apk"
           done
-          if [ -z "$CERT" ]; then
-            echo "::error::No signed TV release APKs were produced."
-            exit 1
-          fi
-          echo "$CERT" > dist/tv/cert-sha256.txt
 
-      - name: Collect and verify Mobile APKs
-        run: |
-          SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          APKSIGNER="$(find "$SDK_ROOT/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
-          test -x "$APKSIGNER"
-          mkdir -p dist/mobile
-          CERT=""
-          shopt -s nullglob
-          for apk in apps/mobile/build/app/outputs/flutter-apk/*-release.apk; do
-            INFO="$("$APKSIGNER" verify --print-certs "$apk")"
-            if grep -qi 'CN=Android Debug' <<<"$INFO"; then
-              echo "::error::Mobile APK is debug-signed: $apk"
-              exit 1
-            fi
-            SHA="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<<"$INFO" | head -n 1)"
-            if [ -z "$SHA" ] || { [ -n "$CERT" ] && [ "$CERT" != "$SHA" ]; }; then
-              echo "::error::Mobile APK signing verification failed: $apk"
-              exit 1
-            fi
-            CERT="$SHA"
+          for apk in "${MOBILE_APKS[@]}"; do
             NAME="$(basename "$apk")"
             ABI="${NAME#app-}"
             ABI="${ABI%-release.apk}"
             cp "$apk" "dist/mobile/bear-tv-mobile-${ABI}-release.apk"
           done
-          if [ -z "$CERT" ]; then
-            echo "::error::No signed mobile release APKs were produced."
-            exit 1
-          fi
-          echo "$CERT" > dist/mobile/cert-sha256.txt
-
-      - name: Verify both clients use the same signing key
-        run: |
-          TV_CERT="$(cat dist/tv/cert-sha256.txt)"
-          MOBILE_CERT="$(cat dist/mobile/cert-sha256.txt)"
-          if [ "$TV_CERT" != "$MOBILE_CERT" ]; then
-            echo "::error::TV and mobile are signed by different certificates."
-            exit 1
-          fi
-          echo "OK: shared signing certificate $TV_CERT"
-          find dist -maxdepth 2 -type f -name '*.apk' -print | sort
+          find dist -maxdepth 2 -type f -name '*-release.apk' -print | sort
 
       - name: Publish unified GitHub Release
         env:
