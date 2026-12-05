@@ -209,19 +209,17 @@ class CloudAccountApiClient {
               .post(uri, headers: headers, body: jsonEncode(body ?? const {}))
               .timeout(timeout);
     } catch (error) {
-      final host = Uri.tryParse(baseUrl)?.host ?? baseUrl;
       final detail = error.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
       final lower = detail.toLowerCase();
       final message = lower.contains('certificate_verify_failed') &&
               lower.contains('not yet valid')
-          ? '无法连接 BearTV 后端（$host）：HTTPS 证书尚未生效。'
+          ? '无法连接熊熊TV后端：HTTPS 证书尚未生效。'
               '请检查当前设备或模拟器的日期和时间，并开启“自动设置时间”。'
           : lower.contains('certificate_verify_failed') &&
                   lower.contains('expired')
-              ? '无法连接 BearTV 后端（$host）：HTTPS 证书已过期，'
+              ? '无法连接熊熊TV后端：HTTPS 证书已过期，'
                   '请检查设备时间或后端证书。'
-              : '无法连接 BearTV 后端（$host）：'
-                  '${detail.length > 180 ? detail.substring(0, 180) : detail}';
+              : '无法连接熊熊TV后端，请检查网络和后端配置。';
       throw CloudApiException(
         0,
         'NETWORK_ERROR',

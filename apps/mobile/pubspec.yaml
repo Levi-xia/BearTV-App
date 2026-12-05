@@ -1,7 +1,7 @@
 name: bear_tv_mobile
 description: BearTV mobile client.
 publish_to: none
-version: 0.1.0+1
+version: 0.2.3+26
 
 environment:
   sdk: ">=3.3.0 <4.0.0"
@@ -11,11 +11,26 @@ dependencies:
     sdk: flutter
   bear_tv_core:
     path: ../../packages/bear_tv_core
+  cached_network_image: ^3.4.1
+  cupertino_icons: ^1.0.8
+  hive: ^2.2.3
+  hive_flutter: ^1.1.0
+  http: ^1.2.2
+  path_provider: ^2.1.4
+  shared_preferences: ^2.5.6
+  video_player: ^2.14.1
+  fvp: ^0.40.0
 
 dev_dependencies:
   flutter_lints: ^4.0.0
   flutter_test:
     sdk: flutter
 
+dependency_overrides:
+  video_player_avfoundation: 2.12.0
+  shared_preferences_foundation: 2.5.7   # 2.6.2 用了 Swift 6 语法，当前工具链编不过
+
 flutter:
   uses-material-design: true
+  assets:
+    - assets/branding/bear_tv_icon.png

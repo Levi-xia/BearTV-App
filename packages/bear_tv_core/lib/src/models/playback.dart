@@ -21,6 +21,7 @@ class HistoryEntry {
     this.introSec = 0,
     this.endingSec = 0,
     this.speed = 1.0,
+    this.autoNext = true,
   });
 
   final VodItem item;
@@ -40,6 +41,7 @@ class HistoryEntry {
   final int introSec;
   final int endingSec;
   final double speed;
+  final bool autoNext;
 
   /// Display identity. This is snapshot metadata rather than sync identity.
   String get mediaKey => item.key;
@@ -76,6 +78,7 @@ class HistoryEntry {
     int? introSec,
     int? endingSec,
     double? speed,
+    bool? autoNext,
   }) =>
       HistoryEntry(
         item: item ?? this.item,
@@ -93,6 +96,7 @@ class HistoryEntry {
         introSec: introSec ?? this.introSec,
         endingSec: endingSec ?? this.endingSec,
         speed: speed ?? this.speed,
+        autoNext: autoNext ?? this.autoNext,
       );
 
   Map<String, dynamic> toJson() => {
@@ -112,6 +116,7 @@ class HistoryEntry {
         'introSec': introSec,
         'endingSec': endingSec,
         'speed': speed,
+        'autoNext': autoNext,
       };
 
   factory HistoryEntry.fromJson(Map<String, dynamic> json) => HistoryEntry(
@@ -132,40 +137,49 @@ class HistoryEntry {
         introSec: (json['introSec'] as num?)?.toInt() ?? 0,
         endingSec: (json['endingSec'] as num?)?.toInt() ?? 0,
         speed: (json['speed'] as num?)?.toDouble() ?? 1.0,
+        autoNext: json['autoNext'] != false,
       );
 
   /// Canonical cloud shape. The display snapshot is retained so richer clients
   /// can restore cards without changing the server contract.
   Map<String, dynamic> toCloudJson({
     String client = 'android-tv',
-  }) =>
-      {
-        'id': vodId,
-        'sourceId': sourceId,
-        'sourceName': sourceName,
-        'title': item.title,
-        'cover': item.cardUrl.isNotEmpty ? item.cardUrl : item.posterUrl,
-        'lineIndex': lineIndex,
-        'episodeIndex': episodeIndex,
-        'episodeTitle': episodeTitle,
-        'url': episodeUrl,
-        'currentTime': positionMs / 1000,
-        'duration': durationMs / 1000,
-        'updatedAt': updatedAt,
-        'item': item.toJson(),
-        'skipEnabled': skipEnabled,
-        'introSec': introSec,
-        'endingSec': endingSec,
-        'speed': speed,
-        'client': client,
-      };
+  }) {
+    final cloudCover = _cloudImageUrl(item.cardUrl) ??
+        _cloudImageUrl(item.posterUrl) ??
+        _cloudImageUrl(item.bgUrl) ??
+        '';
+    return {
+      'id': vodId,
+      'sourceId': sourceId,
+      'sourceName': sourceName,
+      'title': item.title,
+      'cover': cloudCover,
+      'lineIndex': lineIndex,
+      'episodeIndex': episodeIndex,
+      'episodeTitle': episodeTitle,
+      'url': episodeUrl,
+      'currentTime': positionMs / 1000,
+      'duration': durationMs / 1000,
+      'updatedAt': updatedAt,
+      'item': item.toJson(),
+      'skipEnabled': skipEnabled,
+      'introSec': introSec,
+      'endingSec': endingSec,
+      'speed': speed,
+      'autoNext': autoNext,
+      'client': client,
+    };
+  }
 
   factory HistoryEntry.fromCloudJson(Map<String, dynamic> json) {
     final sourceId = (json['sourceId'] as String?)?.trim() ?? '';
     final vodId = '${json['id'] ?? ''}'.trim();
     final title = (json['title'] as String?)?.trim() ?? '';
-    final cover = (json['cover'] as String?)?.trim() ??
-        (json['url'] as String?)?.trim() ??
+    final cover = _cloudImageUrl(json['cover']) ??
+        _cloudImageUrl(json['vod_pic']) ??
+        _cloudImageUrl(json['poster']) ??
+        _cloudImageUrl(json['image']) ??
         '';
     VodItem? display;
     final rawItem = json['item'];
@@ -175,6 +189,33 @@ class HistoryEntry {
       } catch (_) {
         display = null;
       }
+    }
+    if (display != null) {
+      display = VodItem(
+        id: display.id,
+        mediaType: display.mediaType,
+        title: display.title.trim().isEmpty ? title : display.title,
+        en: display.en,
+        genre: display.genre,
+        desc: display.desc,
+        year: display.year,
+        score: display.score,
+        ep: display.ep,
+        hd: display.hd,
+        neu: display.neu,
+        bgUrl: _cloudImageUrl(display.bgUrl) ??
+            _cloudImageUrl(display.cardUrl) ??
+            _cloudImageUrl(display.posterUrl) ??
+            cover,
+        cardUrl: _cloudImageUrl(display.cardUrl) ??
+            _cloudImageUrl(display.posterUrl) ??
+            _cloudImageUrl(display.bgUrl) ??
+            cover,
+        posterUrl: _cloudImageUrl(display.posterUrl) ??
+            _cloudImageUrl(display.cardUrl) ??
+            _cloudImageUrl(display.bgUrl) ??
+            cover,
+      );
     }
     display ??= VodItem(
       id: int.tryParse(vodId) ?? vodId.hashCode,
@@ -210,8 +251,23 @@ class HistoryEntry {
       introSec: (json['introSec'] as num?)?.toInt() ?? 0,
       endingSec: (json['endingSec'] as num?)?.toInt() ?? 0,
       speed: (json['speed'] as num?)?.toDouble() ?? 1,
+      autoNext: json['autoNext'] != false,
     );
   }
+}
+
+String? _cloudImageUrl(Object? value) {
+  if (value is! String) return null;
+  final raw = value.trim();
+  if (raw.isEmpty) return null;
+  if (raw.startsWith('//')) return 'https:$raw';
+  final uri = Uri.tryParse(raw);
+  if (uri == null ||
+      uri.host.isEmpty ||
+      (uri.scheme != 'http' && uri.scheme != 'https')) {
+    return null;
+  }
+  return raw;
 }
 
 class CloudPlaybackProgress {

@@ -1,11 +1,11 @@
 {
-    "name": "BearTV",
-    "short_name": "BearTV",
+    "name": "熊熊TV",
+    "short_name": "熊熊TV",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#101216",
     "theme_color": "#FF8A3D",
-    "description": "BearTV mobile client.",
+    "description": "熊熊TV 手机与平板客户端。",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

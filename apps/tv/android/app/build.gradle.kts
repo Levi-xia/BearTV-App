@@ -17,7 +17,8 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
+        // Keep the historical package id: changing it creates a separate app and
+        // prevents already-installed TV clients from receiving updates.
         applicationId = "com.example.bear_tv"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.

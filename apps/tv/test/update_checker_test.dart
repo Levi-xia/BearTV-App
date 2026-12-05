@@ -121,13 +121,17 @@ void main() {
       expect(
         urls.first,
         'https://github.com/Levi-xia/BearTV-App/releases/download/'
-        'v0.1.4/app-arm64-v8a-release.apk',
+        'v0.1.4/bear-tv-android-tv-arm64-v8a-release.apk',
       );
       expect(
         urls.last,
         'https://gh-proxy.com/'
         'https://github.com/Levi-xia/BearTV-App/releases/download/'
-        'v0.1.4/app-arm64-v8a-release.apk',
+        'v0.1.4/bear-tv-android-tv-arm64-v8a-release.apk',
+      );
+      expect(
+        GitHubReleaseChecker.apkAssetName('x86_64'),
+        'bear-tv-android-tv-x86_64-release.apk',
       );
     });
 

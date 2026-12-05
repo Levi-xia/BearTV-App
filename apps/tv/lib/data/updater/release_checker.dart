@@ -94,6 +94,11 @@ class GitHubReleaseChecker {
   /// Repository-relative path of the TV pubspec.
   final String pubspecPath;
 
+  /// Canonical TV Android APK asset name prefix.
+  static const String apkAssetPrefix = 'bear-tv-android-tv';
+
+  static String apkAssetName(String abi) => '$apkAssetPrefix-$abi-release.apk';
+
   /// TV pubspec sources, tried in order. jsDelivr mirrors GitHub repos on a
   /// CDN that is reachable from mainland China; it may lag the push by a few
   /// minutes to hours, which only delays detecting a bump.
@@ -106,7 +111,7 @@ class GitHubReleaseChecker {
   /// gh-proxy.com is a generic GitHub release accelerator (third party).
   List<String> apkDownloadUrls(ReleaseInfo info, String abi) {
     final direct = 'https://github.com/$repository/releases/download/'
-        '${info.tagName}/app-$abi-release.apk';
+        '${info.tagName}/${apkAssetName(abi)}';
     return [direct, 'https://gh-proxy.com/$direct'];
   }
 

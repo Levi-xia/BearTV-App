@@ -1,21 +1,76 @@
-name: Build & Release APK
+name: Release TV and Mobile
 
-# 推送 v 开头的 tag（如 v0.1.0）时自动按架构分包并发布 Release。
+# One repository tag releases both clients. The tag must be v<base version>,
+# e.g. v0.2.3 for pubspec version 0.2.3+26 in both apps.
 on:
   push:
     tags: ["v*"]
 
-# 同一个 tag 重复触发时，取消尚未跑完的旧构建，避免浪费 runner。
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: true
 
-# softprops/action-gh-release 创建 Release / 上传产物需要写权限。
 permissions:
   contents: write
 
 jobs:
-  build:
+  validate:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.versions.outputs.full }}
+      base_version: ${{ steps.versions.outputs.base }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Validate unified versions
+        id: versions
+        run: |
+          version_of() {
+            sed -n 's/^version:[[:space:]]*//p' "$1" | head -n 1 | tr -d '[:space:]'
+          }
+
+          TV_VERSION="$(version_of apps/tv/pubspec.yaml)"
+          MOBILE_VERSION="$(version_of apps/mobile/pubspec.yaml)"
+          ROOT_VERSION="$(version_of pubspec.yaml)"
+
+          if [ "$TV_VERSION" != "$MOBILE_VERSION" ]; then
+            echo "::error::TV ($TV_VERSION) and mobile ($MOBILE_VERSION) versions must match."
+            exit 1
+          fi
+          if [ "$TV_VERSION" != "$ROOT_VERSION" ]; then
+            echo "::error::Root compatibility version ($ROOT_VERSION) must match clients ($TV_VERSION)."
+            exit 1
+          fi
+          if [[ ! "$TV_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+[1-9][0-9]*$ ]]; then
+            echo "::error::Version $TV_VERSION must use the format MAJOR.MINOR.PATCH+BUILD."
+            exit 1
+          fi
+
+          BASE_VERSION="${TV_VERSION%%+*}"
+          if [ "v$BASE_VERSION" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match pubspec version $TV_VERSION."
+            exit 1
+          fi
+
+          echo "full=$TV_VERSION" >> "$GITHUB_OUTPUT"
+          echo "base=$BASE_VERSION" >> "$GITHUB_OUTPUT"
+          echo "OK: unified release v$BASE_VERSION ($TV_VERSION)"
+
+      - name: Guard tracked credentials and signing files
+        run: |
+          FOUND="$(git ls-files | grep -E \
+            '(^|/)(secrets|secrets\.local)\.json$|(^|/)(\.env|\.env\..*|key\.properties|google-services\.json|GoogleService-Info\.plist|service-account.*\.json)$|\.(jks|keystore|pem|p12|p8)$' \
+            || true)"
+          if [ -n "$FOUND" ]; then
+            echo "::error::Credential or signing files are tracked by git:"
+            echo "$FOUND"
+            exit 1
+          fi
+          echo "OK: no tracked secrets, key.properties or keystore files"
+
+  build-tv:
+    needs: validate
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -37,32 +92,21 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Install dependencies
-        run: flutter pub get
-
-      # The repository keeps a mainland-China Gradle mirror for local builds.
-      # GitHub-hosted runners are more reliable with Gradle's official source.
       - name: Use official Gradle distribution in CI
         run: |
           sed -i \
             's#https\\://mirrors.cloud.tencent.com/gradle/#https\\://services.gradle.org/distributions/#' \
             android/gradle/wrapper/gradle-wrapper.properties
-          grep -F 'services.gradle.org/distributions/gradle-9.3.1-all.zip' \
-            android/gradle/wrapper/gradle-wrapper.properties
 
-      # Guard: secrets must never be committed. CI intentionally builds with the
-      # empty defaults from secrets.example.json, so published APKs stay clean.
-      - name: Guard against committed secrets
-        run: |
-          if git -C "$GITHUB_WORKSPACE" ls-files --error-unmatch apps/tv/secrets.json >/dev/null 2>&1; then
-            echo "::error::apps/tv/secrets.json is tracked by git — remove it before building."
-            exit 1
-          fi
-          echo "OK: no secrets.json in the repository"
+      - name: Install dependencies
+        run: flutter pub get
 
-      # Release 签名：从 GitHub Secrets 解出固定 keystore 写入 key.properties。
-      # 没有它时构建会失败——缺省 debug keystore 是每个 runner 随机生成的，
-      # 用它签的 APK 无法覆盖安装（INSTALL_FAILED_UPDATE_INCOMPATIBLE）。
+      - name: Analyze
+        run: flutter analyze --no-pub
+
+      - name: Test
+        run: flutter test --no-pub
+
       - name: Restore release signing key
         env:
           KEYSTORE_B64: ${{ secrets.BEAR_TV_KEYSTORE_B64 }}
@@ -70,55 +114,245 @@ jobs:
           KEY_ALIAS: ${{ secrets.BEAR_TV_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.BEAR_TV_KEY_PASSWORD }}
         run: |
-          if [ -z "$KEYSTORE_B64" ]; then
-            echo "::error::Missing BEAR_TV_KEYSTORE_B64 secret — releases must be signed with the fixed key to be updatable."
-            exit 1
-          fi
-          echo "$KEYSTORE_B64" | base64 -d > android/app/bear_tv_release.jks
-          echo "storeFile=app/bear_tv_release.jks" > android/key.properties
-          echo "storePassword=$STORE_PASSWORD" >> android/key.properties
-          echo "keyAlias=$KEY_ALIAS" >> android/key.properties
-          echo "keyPassword=$KEY_PASSWORD" >> android/key.properties
-          echo "OK: release signing key restored"
+          : "${KEYSTORE_B64:?Missing BEAR_TV_KEYSTORE_B64}"
+          : "${STORE_PASSWORD:?Missing BEAR_TV_STORE_PASSWORD}"
+          : "${KEY_ALIAS:?Missing BEAR_TV_KEY_ALIAS}"
+          : "${KEY_PASSWORD:?Missing BEAR_TV_KEY_PASSWORD}"
+          printf '%s' "$KEYSTORE_B64" | base64 -d > android/app/bear_tv_release.jks
+          {
+            echo "storeFile=app/bear_tv_release.jks"
+            echo "storePassword=$STORE_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASSWORD"
+          } > android/key.properties
 
-      # --split-per-abi：分别产出 armeabi-v7a / arm64-v8a / x86_64 三个 APK，
-      # 而不是一个包含全部 ABI 的巨包。签名用上面的固定 release key。
-      - name: Build split APKs
-        run: flutter build apk --release --split-per-abi
-
-      # 从 pubspec.yaml 读构建号（version: 0.1.0+1 -> 0.1.0+1），仅用于展示。
-      - name: Resolve version
-        id: ver
+      - name: Build TV split APKs
+        env:
+          BUILD_SECRETS_B64: ${{ secrets.BEARTV_BUILD_SECRETS_JSON_B64 }}
         run: |
-          VERSION=$(grep '^version:' pubspec.yaml | sed 's/version:[[:space:]]*//' | tr -d ' ')
-          BASE_VERSION="${VERSION%%+*}"
-          if [ -f "$GITHUB_WORKSPACE/pubspec.yaml" ]; then
-            ROOT_VERSION=$(grep '^version:' "$GITHUB_WORKSPACE/pubspec.yaml" | sed 's/version:[[:space:]]*//' | tr -d ' ')
-            if [ "$VERSION" != "$ROOT_VERSION" ]; then
-              echo "::error::apps/tv/pubspec.yaml ($VERSION) and legacy root pubspec.yaml ($ROOT_VERSION) must match while the compatibility file exists."
+          DEFINES=()
+          if [ -n "$BUILD_SECRETS_B64" ]; then
+            printf '%s' "$BUILD_SECRETS_B64" | base64 -d > secrets.json
+            DEFINES+=(--dart-define-from-file=secrets.json)
+          fi
+          flutter build apk --release --split-per-abi --no-pub "${DEFINES[@]}"
+
+      - name: Collect and verify TV APKs
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -x "$APKSIGNER"
+          mkdir -p "$GITHUB_WORKSPACE/dist/tv"
+          CERT=""
+          shopt -s nullglob
+          for apk in build/app/outputs/flutter-apk/*-release.apk; do
+            INFO="$("$APKSIGNER" verify --print-certs "$apk")"
+            if grep -qi 'CN=Android Debug' <<<"$INFO"; then
+              echo "::error::TV APK is debug-signed: $apk"
               exit 1
             fi
-          fi
-          if [ "v$BASE_VERSION" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::Release tag $GITHUB_REF_NAME does not match TV version $VERSION."
+            SHA="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<<"$INFO" | head -n 1)"
+            if [ -z "$SHA" ]; then
+              echo "::error::Could not read TV signing certificate: $apk"
+              exit 1
+            fi
+            if [ -n "$CERT" ] && [ "$CERT" != "$SHA" ]; then
+              echo "::error::TV split APKs use different signing keys."
+              exit 1
+            fi
+            CERT="$SHA"
+            NAME="$(basename "$apk")"
+            ABI="${NAME#app-}"
+            ABI="${ABI%-release.apk}"
+            cp "$apk" \
+              "$GITHUB_WORKSPACE/dist/tv/bear-tv-android-tv-${ABI}-release.apk"
+          done
+          if [ -z "$CERT" ]; then
+            echo "::error::No signed TV release APKs were produced."
             exit 1
           fi
-          echo "full=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "$CERT" > "$GITHUB_WORKSPACE/dist/tv/cert-sha256.txt"
 
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+      - name: Upload TV artifacts
+        uses: actions/upload-artifact@v5
         with:
-          # 直接复用刚推送的 tag（github.ref_name，如 v0.1.0）作为 Release。
-          tag_name: ${{ github.ref_name }}
-          name: 熊熊TV ${{ github.ref_name }}
-          body: |
-            Tag: ${{ github.ref_name }} ｜ pubspec: ${{ steps.ver.outputs.full }}
-            提交: ${{ github.sha }}
-            按架构分包，按需下载：
-            - `arm64-v8a`：绝大多数现代电视盒子 / 手机（首选）
-            - `armeabi-v7a`：较老的 32 位设备
-            - `x86_64`：模拟器 / x86 设备
-          files: apps/tv/build/app/outputs/flutter-apk/*-release.apk
-          fail_on_unmatched_files: true
+          name: tv-apks
+          path: ${{ github.workspace }}/dist/tv
+          if-no-files-found: error
+
+  build-mobile:
+    needs: validate
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.5
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze --no-pub
+
+      - name: Test
+        run: flutter test --no-pub
+
+      - name: Restore release signing key
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          KEYSTORE_B64: ${{ secrets.BEAR_TV_KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.BEAR_TV_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.BEAR_TV_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.BEAR_TV_KEY_PASSWORD }}
+        run: |
+          : "${KEYSTORE_B64:?Missing BEAR_TV_KEYSTORE_B64}"
+          : "${STORE_PASSWORD:?Missing BEAR_TV_STORE_PASSWORD}"
+          : "${KEY_ALIAS:?Missing BEAR_TV_KEY_ALIAS}"
+          : "${KEY_PASSWORD:?Missing BEAR_TV_KEY_PASSWORD}"
+          printf '%s' "$KEYSTORE_B64" | base64 -d > android/app/bear_tv_release.jks
+          {
+            echo "storeFile=app/bear_tv_release.jks"
+            echo "storePassword=$STORE_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASSWORD"
+          } > android/key.properties
+
+      - name: Build mobile split APKs
+        env:
+          BUILD_SECRETS_B64: ${{ secrets.BEARTV_BUILD_SECRETS_JSON_B64 }}
+        run: |
+          DEFINES=()
+          if [ -n "$BUILD_SECRETS_B64" ]; then
+            printf '%s' "$BUILD_SECRETS_B64" | base64 -d > secrets.json
+            DEFINES+=(--dart-define-from-file=secrets.json)
+          fi
+          flutter build apk --release --split-per-abi --no-pub "${DEFINES[@]}"
+
+      - name: Collect and verify mobile APKs
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -x "$APKSIGNER"
+          mkdir -p "$GITHUB_WORKSPACE/dist/mobile"
+          CERT=""
+          shopt -s nullglob
+          for apk in build/app/outputs/flutter-apk/*-release.apk; do
+            INFO="$("$APKSIGNER" verify --print-certs "$apk")"
+            if grep -qi 'CN=Android Debug' <<<"$INFO"; then
+              echo "::error::Mobile APK is debug-signed: $apk"
+              exit 1
+            fi
+            SHA="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<<"$INFO" | head -n 1)"
+            if [ -z "$SHA" ]; then
+              echo "::error::Could not read mobile signing certificate: $apk"
+              exit 1
+            fi
+            if [ -n "$CERT" ] && [ "$CERT" != "$SHA" ]; then
+              echo "::error::Mobile split APKs use different signing keys."
+              exit 1
+            fi
+            CERT="$SHA"
+            NAME="$(basename "$apk")"
+            ABI="${NAME#app-}"
+            ABI="${ABI%-release.apk}"
+            cp "$apk" \
+              "$GITHUB_WORKSPACE/dist/mobile/bear-tv-mobile-${ABI}-release.apk"
+          done
+          if [ -z "$CERT" ]; then
+            echo "::error::No signed mobile release APKs were produced."
+            exit 1
+          fi
+          echo "$CERT" > "$GITHUB_WORKSPACE/dist/mobile/cert-sha256.txt"
+
+      - name: Upload mobile artifacts
+        uses: actions/upload-artifact@v5
+        with:
+          name: mobile-apks
+          path: ${{ github.workspace }}/dist/mobile
+          if-no-files-found: error
+
+  publish:
+    needs: [validate, build-tv, build-mobile]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Download TV APKs
+        uses: actions/download-artifact@v5
+        with:
+          name: tv-apks
+          path: ${{ github.workspace }}/dist/tv
+
+      - name: Download mobile APKs
+        uses: actions/download-artifact@v5
+        with:
+          name: mobile-apks
+          path: ${{ github.workspace }}/dist/mobile
+
+      - name: Verify both clients use the same signing key
+        run: |
+          TV_CERT="$(cat dist/tv/cert-sha256.txt)"
+          MOBILE_CERT="$(cat dist/mobile/cert-sha256.txt)"
+          if [ "$TV_CERT" != "$MOBILE_CERT" ]; then
+            echo "::error::TV and mobile are signed by different certificates."
+            echo "TV:     $TV_CERT"
+            echo "Mobile: $MOBILE_CERT"
+            exit 1
+          fi
+          echo "OK: shared signing certificate $TV_CERT"
+          find dist -maxdepth 3 -type f -name '*.apk' -print | sort
+
+      - name: Publish unified GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          cat > release-notes.md <<EOF
+          Tag: ${GITHUB_REF_NAME}
+          Unified version: \`${RELEASE_VERSION}\`
+          Commit: \`${GITHUB_SHA}\`
+
+          TV 与 Mobile 使用相同版本号和相同 Android 发布证书。
+          TV APK 使用 \`bear-tv-android-tv-<abi>-release.apk\`。
+          Mobile APK 使用 \`bear-tv-mobile-<abi>-release.apk\` 文件名。
+
+          ABI 说明：
+          - \`arm64-v8a\`：绝大多数现代电视盒子 / 手机 / 平板
+          - \`armeabi-v7a\`：较老的 32 位设备
+          - \`x86_64\`：模拟器 / x86 设备
+          EOF
+
+          mapfile -t APKS < <(
+            find dist/tv dist/mobile -maxdepth 1 -type f -name '*-release.apk' | sort
+          )
+          if [ "${#APKS[@]}" -eq 0 ]; then
+            echo "::error::No release APKs found."
+            exit 1
+          fi
+
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" \
+              --title "熊熊TV $GITHUB_REF_NAME" \
+              --notes-file release-notes.md
+            gh release upload "$GITHUB_REF_NAME" "${APKS[@]}" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "${APKS[@]}" \
+              --verify-tag \
+              --title "熊熊TV $GITHUB_REF_NAME" \
+              --notes-file release-notes.md
+          fi

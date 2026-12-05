@@ -3,6 +3,7 @@
 BearTV clients share this package for non-UI capabilities:
 
 - media and CMS models;
+- TMDB catalogue/search and MacCMS source resolution;
 - login/session and playback sync API contracts;
 - watch-history payload conversion.
 

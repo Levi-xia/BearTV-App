@@ -1,192 +1,297 @@
 # BearTV Clients
 
-BearTV Flutter 客户端的单仓库。Android TV 与手机端共享非 UI 能力，但页面、
-交互、版本和发布节奏均独立维护。TV 使用遥控器与横向电视布局；mobile 使用
-手机页面与导航，不复用 TV UI 或 `AppController`。
+BearTV Flutter 客户端单仓库，包含 Android TV、Android/iOS 手机与 iPad 客户端，
+以及 TV/Mobile 共用的数据模型、TMDB、CMS 和账号协议。两端共享核心能力，页面
+和交互分别适配遥控器与触屏；正式版本使用同一 tag，并发布到同一个 GitHub
+Release。
 
-> **本项目不内置、不存储、不分发任何影视资源。** 仓库与发布产物中不包含采集源、API Key、代理地址或弹幕凭证；所有播放地址均由使用者自行配置的第三方接口在运行时解析，本项目仅提供界面与播放器。
+> **本项目不内置、不存储、不分发任何影视资源。** 仓库默认不包含采集源、
+> API Key、代理地址或弹幕凭证，公开构建默认使用空配置。发布者可以通过
+> GitHub Actions Secret 注入自己的编译期配置，但这些值会进入 APK 且不是加密
+> 存储。播放地址由使用者配置的第三方接口在运行时解析。
 
-## 仓库结构
+## 界面截图
 
-```text
-apps/
-├── tv/                 Android TV 客户端
-└── mobile/             手机端 Flutter 客户端
-packages/
-└── bear_tv_core/       TV 与 mobile 共用的非 UI 模型和 API
-```
-
-- TV、mobile 和共享包分别维护版本。
-- TV 当前仅维护 Android；mobile 当前包含 Android、iOS 与 Web 工程。
-- 共享层只放媒体/CMS 模型、账号协议与纯 Dart 能力，不包含页面或播放器实现。
-
-## Mobile
-
-暂无。
-
-## TV 截图
+**Mobile**
 
 <table>
   <tr>
-    <td width="50%"><img src="apps/tv/img/1.png" alt="首页"><br><sub>首页 · 推荐</sub></td>
-    <td width="50%"><img src="apps/tv/img/2.png" alt="搜索"><br><sub>搜索 · 历史与 TMDB 匹配</sub></td>
+    <td width="33%"><img src="apps/mobile/img/home.jpg" alt="Mobile 首页"><br><sub>首页 · 推荐与分类</sub></td>
+    <td width="33%"><img src="apps/mobile/img/search.jpg" alt="Mobile 搜索"><br><sub>搜索 · TMDB 与资源直搜</sub></td>
+    <td width="33%"><img src="apps/mobile/img/profile.jpg" alt="Mobile 我的"><br><sub>我的 · 登录、最近播放、下载与设置</sub></td>
   </tr>
 </table>
 
-## TV 平台
+**Android TV**
 
-- Android 7.0+（`minSdk 24`），面向 Android TV 与遥控器；触屏可点击，但布局按横屏电视设计。
-- 当前仅维护 Android 端，其他平台目录未纳入仓库。
+<table>
+  <tr>
+    <td width="50%"><img src="apps/tv/img/home.png" alt="TV 首页"><br><sub>首页 · 推荐与今日精选</sub></td>
+    <td width="50%"><img src="apps/tv/img/search.png" alt="TV 搜索"><br><sub>搜索 · 历史与 TMDB 匹配</sub></td>
+  </tr>
+</table>
 
-## TV 功能
+## 平台
+
+| 客户端 | 当前工程 | 主要交互 |
+| --- | --- | --- |
+| Android TV | Android | 横屏、方向键、OK、返回键、菜单键 |
+| Mobile | Android、iOS、iPadOS | 触屏、手势、底部导航，iPad 使用侧边导航 |
+| Web | 本地开发和 UI 预览 | 不作为正式发布端，播放与下载能力受浏览器限制 |
+
+TV 最低 Android 7.0（`minSdk 24`）。Mobile 最低 Android 7.0，iOS 工程通过
+Flutter 统一构建；电视与手机使用不同的页面和播放控制层。
+
+## 核心能力
 
 ### 内容发现
 
-- TMDB v3 目录：推荐、电影、电视剧、美剧、动漫、综艺、纪录片，中文元数据与高清海报。
-- 每个 tab 独立缓存数据与滚动位置，切回不重新加载；触底自动分页。
-- Hero 大图、横向 Rail、瀑布流片库、焦点跟随动态背景。
+共同能力：
 
-### 播放
+- TMDB v3 目录，包括推荐、电影、电视剧、美剧、动漫、综艺和纪录片。
+- 中文标题、简介、评分、海报和背景图；分类与筛选结果分页加载。
+- 播放地址由已启用的 CMS 采集源按片名并发搜索，精确标题优先。
+- 单个采集源失败不会阻塞其他来源。
 
-- 播放地址由已启用的采集源按片名并发搜索，精确匹配优先，取首个可播线路起播。
-- 选集、多线路、跨源「切换资源」；单源失败自动降级。
-- 选集优先显示源站标题（综艺期数、剧集名称），标题缺失或只有编号时回退为「第 N 集 / 第 N 期」。
-- 续播（>5s 才恢复）、倍速、片头片尾跳过，按片名记忆。
-- 全屏遥控：OK 播放/暂停，←/→ 快进退 10 秒，↓ 呼出选集浮层，↑ 设置菜单，`F` 切换全屏。
-- 未配置任何采集源时，播放页会提示前往设置添加。
+平台差异：
 
-### 播放内核
-
-- `video_player` + **fvp/libmdk** 后端（非 ExoPlayer）。
-- 起播只需缓冲 3 秒，后台最多预读 90 秒；开启解复用缓存与 HTTP 断线重连，弱网下减少卡顿。
-- 进度条同时展示播放进度与已缓冲区间。
-
-设备出现绿条、花屏时，可在「设置 → 视频解码」开启软件解码，对同一资源、
-同一位置和同一倍速与默认模式做对比。修改后需要完全重启应用；软件解码用于
-定位硬件解码路径问题，不保证高分辨率或 3 倍速流畅。
-
-### 弹幕
-
-- 兼容 dandanplay 的弹幕服务（如 [danmu_api](https://github.com/huangxd-/danmu_api)），播放页叠加渲染。
-- 可配置开关、显示区域、字号与速度；未配置服务地址或 token 时自动停用并提示。
-
-### 直播
-
-- 支持 M3U/M3U8 播放列表，按 `group-title` 分组，多源切换。
-- 频道可用性探测，失效频道给出标记。
+- **TV**：顶部横向分类、Hero 大图和横向 Rail、瀑布流片库、焦点跟随动态背景。
+- **Mobile**：底部“首页 / 搜索 / 我的”；首页使用可滑动二级分类、Banner 和响应式多列片库，iPad 宽屏使用侧边导航。
 
 ### 搜索
 
+共同能力：
+
 - TMDB 多类型搜索。
-- 内置离线拼音输入法，也可切换系统输入法；保留搜索历史。
+- CMS 资源直搜，可直接打开某个资源站命中的播放资源。
+- 搜索历史保存在本机。
 
-### 本地数据
+平台差异：
 
-- 标量配置（Key、开关、自定义源、弹幕配置）使用 `shared_preferences`。
-- 续播记录使用 Hive（`playback` box），每个条目一条 JSON 字符串。
+- **TV**：支持遥控器操作、内置离线拼音输入法和系统输入法切换。
+- **Mobile**：使用系统触屏键盘；填写关键词后由用户主动点击搜索，避免输入过程中产生大量无效请求。
 
-### 云端账号与跨设备续播
+### 播放与线路
 
-- 右上角头像入口负责登录和账号操作，未登录显示灰色头像，登录后显示用户名首字母；后端地址在设置页配置，TV 端不接入一起看房间。
-- 登录后播放历史与进度使用独立内存状态，游客 Hive 记录保持不变；退出登录后恢复本机记录。
-- 本机记录不会自动上传，需要在账号区域明确选择「导入本机历史」。
-- 登录有效期固定 7 天；会话 token 仅保存在设备本地，不会写入仓库或编译配置。
-- 账号密码只在登录时手动输入，不会做持久化保存。
-- Web 与 TV 使用同一套 `sourceId::vodId` 资源标识、进度 key 和 Unix 毫秒更新时间。
+共同能力：
 
-### 版本更新
+- 支持多线路、选集和跨源“切换资源”。
+- 换资源时保留当前集；播放超过 5 秒时同时保留当前进度。
+- 完整缓存优先，其次使用仍下载中的 HLS 前缀，最后回退在线流。
+- 支持倍速、片头片尾跳过、选集和播放下一集。
+- 播放器完成初始化和续播定位后才写入播放记录，加载中退出不会把原进度覆盖成 `0:00`。
+- 网络播放请求头统一包含移动端 User-Agent、`Accept`、语言和来源 Referer，并允许资源站 Header 覆盖。
 
-- 设置页「版本更新」显示当前版本与设备架构，检查仓库 `main` 分支 `apps/tv/pubspec.yaml` 声明的版本（`Levi-xia/BearTV-App`），不走 GitHub API、不受限流影响。
-- 发现新版本时按当前设备 ABI（`arm64-v8a` / `armeabi-v7a` / `x86_64`）从 `v<版本>` 标签的 release 下载对应的 `--split-per-abi` 安装包，带进度显示；版本刚提交但 release 尚未发布时会提示稍后再试。
-- 下载完成后交由系统安装器安装（FileProvider 分享 APK，用户确认后完成更新），无需额外权限。
-- 大陆网络容错：检查版本先 `raw.githubusercontent.com`、失败回退 jsDelivr CDN；下载 APK 先 `github.com`、失败回退 gh-proxy 加速，两个源都不可用才提示网络异常。
+平台差异：
 
-## TV 技术方案
+- **TV**：当前线路失败时可自动寻找同集的其他线路；使用 fvp/libmdk，并启用更宽的缓冲、HTTP 重连、demux 缓存和 seek 合并。
+- **Mobile**：默认使用 `video_player` 的 ExoPlayer/AVPlayer，保证 iOS 私有缓存格式兼容；可使用 `--dart-define=MOBILE_USE_FVP=true` 开启 fvp 对照测试。提供自动下一集开关；线路自动降级暂未接入，需要手动切换线路或资源。
 
-- **状态**：`AppScope`（`InheritedNotifier<AppController>`）+ `AppController`（`ChangeNotifier`），不引入第三方状态库。
-- **数据边界**：`ContentRepository` 只负责 TMDB 目录；可播放地址由 `VodRepository` 走采集源解析，二者解耦。
-- **播放边界**：`PlayerController` 抽象 + `VideoAdapter` 实现，测试使用 `MockPlayerController`。
-- **失败降级**：采集源、弹幕、直播均按「单源失败静默跳过」处理，不阻塞主流程。
-- **资源占用**：AOT 编译；图片 `ImageCache` 限制 60 MB / 200 条，适配低内存盒子。
+### 下载与离线播放
+
+共同能力：
+
+- 支持选择剧集、并发下载、暂停、重试、删除和下载完成提示。
+- 可同时下载 1、3、5 或 10 集。
+- HLS 可在下载过程中生成可播放前缀，Android 支持边下边播。
+- 下载完成后优先使用本地媒体；缓存损坏或删除后自动回退在线地址。
+- 播放记录保存在线 URL，不保存本地临时路径，避免缓存删除后无法续播。
+
+平台差异：
+
+- **TV**：使用 Android 分片下载和前台服务；提供下载管理和缓存标识。
+- **Mobile Android**：与 TV 使用相同下载链路，并提供独立的下载管理页和顶部提示。
+- **Mobile iOS**：MP4 使用 background `URLSession`，HLS 使用
+  `AVAssetDownloadURLSession` 生成系统 `.movpkg`。HLS 必须整集下载完成才能
+  离线播放，不支持边下边播；fvp 也不能可靠播放 `.movpkg`。
+
+### 弹幕
+
+共同能力：
+
+- 兼容 dandanplay 协议，可配置多个弹幕源和默认源。
+- 支持自动匹配、手动搜索、手动选择匹配结果。
+- 可调弹幕开关、字号、透明度和显示区域。
+- 使用单 Ticker、单 `CustomPainter`、预栅格化文字图片和活跃数量限制，减少视频帧竞争。
+
+平台差异：
+
+- **TV**：额外提供滚动速度、时间偏移和更完整的遥控器设置面板。
+- **Mobile**：弹幕默认占顶部 30%，滚动时长固定在 15 秒，设置面板适配全屏右侧浮层和触屏滚动。
+
+### 账号与播放记录同步
+
+共同能力：
+
+- 账号登录有效期为 7 天，过期后需要重新登录。
+- 游客记录和登录后的云端记录相互隔离；退出登录后恢复本机游客记录。
+- 本机记录不会自动上传，需要用户主动点击“导入本机历史”。
+- 播放中每 30 秒同步一次，暂停、跳转和切集时立即同步。
+- 登录期间每 5 分钟拉取一次其他设备的更新，应用回到前台时再次同步。
+- 云端和本机都使用 `sourceId::vodId` 标识资源，首页和弹幕继续按唯一资源 id 匹配。
+- 云端记录包含封面、剧集、总时长、已看时长、线路、倍速和片头片尾配置。
+
+平台差异：
+
+- **TV**：账号和历史入口位于右上角头像及设置页，会话保存在设备本地存储。
+- **Mobile**：Android 使用 Keystore，iOS 使用 Keychain 保存会话 token；“我的”页集中展示登录、最近播放、下载和设置。
+- 两端当前都不接入一起看房间功能。
+
+### 设置与配置
+
+共同能力：
+
+- TMDB API Key、TMDB 反向代理、CMS 资源、弹幕源和 BearTV 后端地址。
+- 从配置地址导入设置；导入项覆盖对应配置，未包含项保持不变。
+- 支持的配置键与 `secrets.json` 相同，敏感地址在 Mobile 登录浮层中隐藏。
+
+平台差异：
+
+- **TV**：支持 IPTV 直播源、系统/离线拼音输入法、软件解码诊断和 APK 内置更新。
+- **Mobile**：支持 iPhone/iPad、触屏布局、Android/iOS 原生后台下载和系统安全存储；暂不接入 IPTV、内置拼音和 TV APK 更新器。
+
+## 操作方式
+
+**Android TV**
+
+| 按键 | 行为 |
+| --- | --- |
+| 方向键 | 移动焦点并自动滚动到可见区域 |
+| OK / 回车 / 空格 | 激活当前项；播放页聚焦播放器时进入全屏 |
+| `F` | 播放页切换全屏 |
+| 全屏 · OK | 播放 / 暂停 |
+| 全屏 · ← / → | 快退 / 快进 10 秒，连按累加 |
+| 全屏 · ↑ | 打开播放设置菜单 |
+| 全屏 · ↓ | 打开选集浮层 |
+| 返回 / Esc | 关闭当前浮层或返回上一级页面 |
+
+**Mobile**
+
+- 单击播放画面显示或隐藏控制栏，双击播放/暂停。
+- 左右拖动调整进度，松手后跳到显示的目标位置。
+- 左半边上下拖动调亮度，右半边上下拖动调音量。
+- 小窗播放页提供简介、下载、线路、换源和选集；全屏入口位于播放器控件。
+- 全屏右侧浮层提供弹幕、倍速和选集，左上角返回退出全屏。
+
+## 工程结构
 
 ```text
-TMDB 目录 / 搜索 ──► 播放页 ──► 按片名并发搜索已启用采集源
-                                   │
-                                   ├─ 命中 → 解析线路与选集 → fvp 播放
-                                   └─ 未命中 → 提示切换资源或添加源
+apps/
+├── tv/
+│   └── lib/                 Android TV 页面、焦点系统和 fvp 播放器
+├── mobile/
+│   ├── lib/                 手机、iPad、播放器、下载和账号页面
+│   ├── android/             Android 入口、前台下载和安全存储
+│   └── ios/                 iOS/iPadOS 入口、后台下载和 Keychain
+packages/
+└── bear_tv_core/
+    └── lib/src/             TMDB、CMS、账号协议和共享模型
+docs/
+└── mobile-development-plan.md
 ```
 
-## TV 快速开始
+共享层负责媒体/CMS 模型、TMDB、采集源解析、资源候选与账号协议。TV 使用
+`AppController`、焦点系统和大屏页面；Mobile 使用更轻量的页面控制器、触屏
+手势和响应式导航。两端共享行为和数据约定，UI 不互相复用。
 
-前置：Flutter 3.47.x、JDK 17、Android SDK；Android TV / 盒子或模拟器。
+移动端需求和阶段计划见
+[`docs/mobile-development-plan.md`](docs/mobile-development-plan.md)。
+
+```text
+TMDB 目录 / 搜索
+        │
+        ▼
+按片名并发搜索已启用 CMS
+        │
+        ├─ 命中 → 解析线路与选集 → 缓存 / 边下边播 / 在线播放
+        └─ 未命中 → 手动切换资源或检查配置
+```
+
+本地配置使用 `shared_preferences`，播放记录和下载任务使用 Hive；云端账号同步
+使用 BearTV 后端的 JSON API。
+
+## 本地开发
+
+前置环境：
+
+- Flutter 3.47.x
+- JDK 17、Android SDK
+- iOS/iPadOS 构建需要 macOS 与 Xcode
 
 ```bash
-git clone <repo-url> && cd BearTv-App/apps/tv
+# Android TV
+cd apps/tv
 flutter pub get
-flutter run -d <deviceId>
+flutter run -d <tv-device-id>
+
+# Mobile
+cd ../mobile
+flutter pub get
+flutter run -d <phone-device-id>
 ```
 
-不配置任何密钥也能启动：应用会引导填写 TMDB API Key，采集源、直播源与弹幕在设置页配置。
-
-构建分架构 release APK：
+常用构建命令：
 
 ```bash
+# Android TV release
+cd apps/tv
 flutter build apk --release --split-per-abi
-# 产物：build/app/outputs/flutter-apk/app-<abi>-release.apk
+
+# Mobile Android
+cd apps/mobile
+flutter build apk --release --split-per-abi
+
+# Mobile iOS/iPadOS 模拟器
+flutter build ios --simulator
+
+# Mobile Web UI 预览
+flutter run -d chrome
 ```
 
-- `arm64-v8a`：绝大多数电视盒子（首选）
-- `armeabi-v7a`：较老的 32 位设备
-- `x86_64`：模拟器 / x86 设备
+Flutter 本地输出文件名为 `app-<abi>-release.apk`。统一发布流水线会把 TV
+重命名为 `bear-tv-android-tv-<abi>-release.apk`，把 Mobile 重命名为
+`bear-tv-mobile-<abi>-release.apk`。
 
-## TV 配置
+## 编译期配置
 
-### 方式一：应用内设置
-
-首次启动按提示填写 TMDB v3 API Key；设置页可管理采集源、直播源、弹幕、代理与搜索输入法。这些配置只保存在本机。
-
-### 方式二：编译期注入（本地打包免手动填写）
+应用不配置密钥也能启动：TMDB Key、资源站、弹幕和账号后端都可以在应用内填写。
+如需在本地构建时预置配置：
 
 ```bash
-cp secrets.example.json secrets.json
-# 编辑 secrets.json 后：
-flutter build apk --release --split-per-abi --dart-define-from-file=secrets.json
-# 调试：
-flutter run --dart-define-from-file=secrets.json
+cd apps/tv
+cp ../../secrets.example.json secrets.json
+flutter build apk --release --split-per-abi \
+  --dart-define-from-file=secrets.json
 ```
 
-`secrets.json` 已加入 `.gitignore`，不要提交。字段：
+```bash
+cd apps/mobile
+cp ../../secrets.example.json secrets.json
+flutter build apk --release --split-per-abi \
+  --dart-define-from-file=secrets.json
+```
+
+`secrets.json` 已被 `.gitignore` 排除，禁止提交。支持的字段：
 
 | 字段 | 说明 | 留空时 |
 | --- | --- | --- |
-| `TMDB_API_KEY` | TMDB v3 Key，首次启动作为默认值 | 启动后引导填写 |
-| `TMDB_PROXY_BASE` | TMDB 反代 origin（拼 `<origin>/3`、`<origin>/t/p`） | 直连 TMDB |
-| `CMS_SITES_JSON` | 采集源 JSON 数组字符串；非空时启动覆盖应用内资源站配置 | 保留应用内配置 |
+| `TMDB_API_KEY` | TMDB v3 Key | 应用内提示填写 |
+| `TMDB_PROXY_BASE` | TMDB 反向代理 origin，拼 `<origin>/3`、`<origin>/t/p` | 直连 TMDB |
+| `CMS_SITES_JSON` | 采集源 JSON 数组字符串 | 保留应用内配置 |
 | `DEFAULT_SELECTED_JSON` | 默认启用的源 id 数组 | 全选 |
-| `DANMAKU_BASE_URL` | 弹幕服务地址；非空时启动覆盖应用内弹幕源配置 | 保留应用内配置 |
-| `DANMAKU_TOKEN` | 弹幕服务 token（必填） | 保留应用内配置 |
-| `DANMAKU_NAME` | 注入弹幕源的显示名称 | `默认弹幕源` |
-| `IPTV_PLAYLIST_URL` | 直播源 M3U 地址；非空时启动覆盖应用内直播源配置 | 保留应用内配置 |
-| `IPTV_PLAYLIST_NAME` | 注入直播源的显示名称 | `默认直播源` |
-| `BEARTV_API_URL` | BearTV 统一后端 origin，例如 `https://api.example.com`；非空时每次启动覆盖应用内地址 | 保留应用内手动配置或空值 |
+| `DANMAKU_BASE_URL` | dandanplay 兼容服务地址 | 保留应用内配置 |
+| `DANMAKU_TOKEN` | 弹幕服务 Token | 保留应用内配置 |
+| `DANMAKU_NAME` | 编译期弹幕源名称 | `默认弹幕源` |
+| `IPTV_PLAYLIST_URL` | IPTV M3U/M3U8 地址，仅 TV 使用 | 保留应用内配置 |
+| `IPTV_PLAYLIST_NAME` | 编译期直播源名称，仅 TV 使用 | `默认直播源` |
+| `BEARTV_API_URL` | BearTV 统一后端 origin | 保留应用内配置或空值 |
 
-> 编译期注入只是把值写进 AOT 常量，**不是加密**，可从二进制还原；请勿在公开产物中携带他人凭证。
-> 不要把真实账号密码写入 `secrets.json`。TV 端只从设置页手动输入账号密码；后端地址可以通过设置、配置导入或编译期 `BEARTV_API_URL` 提供。
-> 资源站、直播源与弹幕源字段非空时，每次启动都会覆盖应用内已保存的对应配置；留空则完全保留应用内配置。编译期注入、应用内手动修改与配置导入共用同一份配置。
-> 仓库与 GitHub Actions 构建均使用空默认值，公开下载的 APK 不含任何资源或密钥，需要用户在应用内自行配置。
+> 编译期注入会写入 AOT 常量，**不是加密**，可以从二进制中还原。
+> 不要在公开产物中放置他人的 Key、Token 或账号密码。
 
 ### 采集源格式
 
-`CMS_SITES_JSON` 是一个 JSON 数组，每项字段：
-
-| 字段 | 必填 | 说明 |
-| --- | --- | --- |
-| `id` | 是 | 唯一标识，`DEFAULT_SELECTED_JSON` 用它指定默认启用项 |
-| `name` | 是 | 设置页显示的名称 |
-| `api` | 是 | MacCMS apiv3 接口，如 `https://host/api.php/provide/vod` |
-| `detail` | 否 | 特殊源的详情页前缀，用于 HTML 抓取 m3u8 兜底 |
-
-可读形式：
+`CMS_SITES_JSON` 是 JSON 数组：
 
 ```json
 [
@@ -204,7 +309,14 @@ flutter run --dart-define-from-file=secrets.json
 ]
 ```
 
-写入 `secrets.json` 时，整个数组需要作为一个字符串（引号转义）：
+| 字段 | 必填 | 说明 |
+| --- | --- | --- |
+| `id` | 是 | 唯一标识，供默认启用和云端资源标识使用 |
+| `name` | 是 | 设置页显示名称 |
+| `api` | 是 | MacCMS apiv3 接口 |
+| `detail` | 否 | 特殊源详情页前缀，用于 HTML 抓取 m3u8 兜底 |
+
+写入 `secrets.json` 时，整个数组需要作为字符串：
 
 ```json
 {
@@ -213,84 +325,108 @@ flutter run --dart-define-from-file=secrets.json
 }
 ```
 
-也可以完全不写配置，直接在「设置 → 资源配置」里添加源；编译期注入、导入与手动添加共用同一份列表，不区分内置/自定义，也没有数量上限。点击资源站名可选中或取消，按菜单键(MENU)删除；添加时会按规范化后的接口地址查重。
-
 ### 配置导入
 
-「设置 → 配置导入」点击「导入配置」按钮，填写地址并确认后拉取配置，格式为：
+设置页可从远程地址导入配置。格式为只包含一个字符串的 JSON 数组：
 
 ```json
 ["<base64(UTF-8 的 secrets 同格式 JSON 对象)>"]
 ```
 
-外层必须是恰好包含 1 个字符串的 JSON 数组，字符串为 base64 编码；解码后的对象使用与 `secrets.json` 相同的字段，包括 `BEARTV_API_URL`（`CMS_SITES_JSON` / `DEFAULT_SELECTED_JSON` 既可以是字符串，也可以是真正的数组）。地址中包含的配置项会覆盖应用内对应配置，未包含的项目保持不变；解析或校验失败时不会写入任何内容。播放设置（弹幕字号、速度等）与搜索输入法不在导入范围内。
+导入只覆盖地址中实际包含的配置项；解析或校验失败时不会写入。播放偏好、搜索
+输入法和其他本地设置不在导入范围内。
 
-### 相关资源
+相关文档：
 
-- **TMDB API Key 申请与文档**：<https://developer.themoviedb.org/docs/getting-started>
-- **TMDB 反向代理**（自建，用于无法直连 TMDB 的网络）：<https://github.com/imaliang/tmdb-proxy>
-- **弹幕服务**（dandanplay 兼容，需自行部署）：<https://github.com/huangxd-/danmu_api>
-- **CMS 采集源**：本项目不提供、不推荐任何具体源，请自行搜索并确认其合法性与可用性。
+- [TMDB API](https://developer.themoviedb.org/docs/getting-started)
+- [TMDB Proxy](https://github.com/imaliang/tmdb-proxy)
+- [danmu_api](https://github.com/huangxd-/danmu_api)
 
-## TV 构建与发布
+本项目不提供具体 CMS 或 IPTV 源。
 
-推送 `v*` tag 会触发 `.github/workflows/release.yml`：
+### Android 发布签名
 
-```bash
-git tag -a v0.1.0 -m "v0.1.0"
-git push origin v0.1.0
-```
+TV 与 Mobile 共用同一张 Android 发布证书，但 application ID 不同。GitHub
+Release 必须配置：
 
-工作流安装 Flutter 3.47.5 与 JDK 17，执行 `flutter build apk --release --split-per-abi`，并将三个 APK 以该 tag 发布为 GitHub Release。
+- `BEAR_TV_KEYSTORE_B64`：release keystore 的 Base64
+- `BEAR_TV_STORE_PASSWORD`
+- `BEAR_TV_KEY_ALIAS`
+- `BEAR_TV_KEY_PASSWORD`
 
-TV 版本在 `apps/tv/pubspec.yaml`：`version: 0.2.1+24` 对应 Android
-`versionName=0.2.1`、`versionCode=24`。当前版本从仓库内该文件读取更新信息。
-仓库根目录暂时保留一份相同版本的 `pubspec.yaml`，只供升级前的旧客户端发现
-新版本；存在时发布工作流会校验两份版本以及 tag 一致。mobile 和共享包各自
-维护版本，不受 TV 版本影响。
+本地开发没有 `android/key.properties` 时会回退 debug 签名。CI 会验证 APK
+不是 debug 证书，并要求 TV 与 Mobile 的证书 SHA-256 完全一致。
 
-## TV 遥控器按键
+如果设备上安装过 debug 签名的 Mobile 包，首次切换到 release 包前需要卸载；
+Android 不允许不同证书直接覆盖安装。
 
-| 按键 | 行为 |
-| --- | --- |
-| 方向键 | 移动焦点，自动滚动到可见区域 |
-| OK / 回车 / 空格 | 激活当前焦点项；播放页聚焦播放器时进入全屏 |
-| `F` | 播放页切换全屏 |
-| 全屏 · OK | 播放 / 暂停 |
-| 全屏 · ← / → | 快退 / 快进 10 秒（连按累加） |
-| 全屏 · ↑ | 呼出播放设置菜单 |
-| 全屏 · ↓ | 从底部呼出选集浮层（有下一集时顶部提供「播放下一集」快捷键；无可选集时改为显示进度条） |
-| 返回 / Esc | 全屏 → 退出全屏；播放页 → 首页；设置、搜索 → 返回 |
+## 构建、版本与发布
 
-## TV 工程结构
+正式 Release 使用统一 tag。发版前以下三处版本必须完全一致：
 
 ```text
-apps/tv/lib/
-├── main.dart                 # fvp 注册、ImageCache 调优、启动
-├── app.dart                  # 根组件、Shell、全局按键、页面切换
-├── core/                     # AppController、弹幕/直播控制器、主题、编译期配置
-├── data/
-│   ├── tmdb/                 # 目录与搜索
-│   ├── vod/                  # 采集源管理与地址解析
-│   ├── iptv/                 # M3U 解析与频道探测
-│   ├── danmaku/              # 弹幕客户端
-│   ├── history_store.dart    # Hive 续播记录
-│   ├── settings_store.dart   # 配置读写
-│   └── kv_store.dart         # SharedPreferences 适配
-├── player/                   # PlayerController 抽象 + VideoAdapter(fvp)
-├── screens/                  # 首页、播放、搜索、直播、设置、启动
-└── widgets/                  # 焦点、卡片、弹幕层、屏幕键盘等
+pubspec.yaml
+apps/tv/pubspec.yaml
+apps/mobile/pubspec.yaml
 ```
 
-## TV 已知限制
+当前版本：
 
-- 采集源为第三方公开接口，可能失效或限速；播放失败请在播放页切换资源。
-- 不配置采集源时只能浏览 TMDB 目录，无法播放。
-- 公开 Release 的 APK 使用 debug 签名，仅适合测试；正式分发请配置自己的 keystore。
-- 仅适配 Android TV 横屏与遥控器，触屏不是主要目标。
+```text
+0.2.3+26
+```
+
+对应标签：
+
+```bash
+git tag -a v0.2.3 -m "v0.2.3"
+git push origin v0.2.3
+```
+
+`.github/workflows/release.yml` 会：
+
+1. 校验三处版本和 tag。
+2. 检查 Git 中没有 `secrets.json`、`key.properties` 或 keystore。
+3. 对 TV、Mobile 执行 analyze、test 和 release APK 构建。
+4. 验证签名并比较两端证书。
+5. 在同一个 GitHub Release 中上传 TV 与 Mobile 的分架构 APK。
+
+Release 产物：
+
+- `bear-tv-android-tv-arm64-v8a-release.apk`
+- `bear-tv-android-tv-armeabi-v7a-release.apk`
+- `bear-tv-android-tv-x86_64-release.apk`
+- `bear-tv-mobile-arm64-v8a-release.apk`
+- `bear-tv-mobile-armeabi-v7a-release.apk`
+- `bear-tv-mobile-x86_64-release.apk`
+
+ABI：
+
+- `arm64-v8a`：现代电视盒子、手机和平板首选。
+- `armeabi-v7a`：较老的 32 位 Android 设备。
+- `x86_64`：模拟器和 x86 设备。
+
+TV 设置页会读取 `main` 分支的 `apps/tv/pubspec.yaml` 检查版本，并从对应 tag
+下载 `bear-tv-android-tv-<abi>-release.apk`。TV 当前沿用历史 applicationId，
+用于保持已安装应用身份；从使用旧 `app-<abi>-release.apk` 命名版本的设备迁移
+到 0.2.3 时，需要手动安装一次 0.2.3。
+
+日常 CI：
+
+- `.github/workflows/tv.yml`：TV analyze、test 和 Android debug 构建。
+- `.github/workflows/mobile.yml`：Mobile analyze、test、Web smoke test、Android debug 构建和 iOS 模拟器构建。
+
+## 已知限制
+
+- CMS 为第三方接口，可能失效、限速或改变线路；播放失败时请在播放页切换资源。
+- 未配置采集源时只能浏览 TMDB 目录，不能播放。
+- TV 默认使用 fvp；Mobile 默认使用系统播放器，同一资源在两端仍可能因解码器、Header 或 CDN 行为不同而表现不同。
+- iOS HLS 的 `.movpkg` 只能由 AVPlayer 可靠播放，并且不支持边下边播。
+- Web 工程用于 UI 预览，不作为正式播放或下载平台。
+- 统一发布当前只包含 Android APK；iOS 正式分发仍需 Apple 签名、Provisioning Profile 和 TestFlight/App Store 配置。
 
 ## 免责声明
 
-本项目不内置、不存储、不分发任何影视内容或播放源，也不提供破解或绕过版权保护的能力。所有目录数据来自 TMDB，播放地址由使用者自行配置的第三方接口在运行时解析，与本项目无关。
+本项目不内置、不存储、不分发任何影视内容或播放源，也不提供破解或绕过版权保护的能力。目录数据来自 TMDB，播放地址由使用者自行配置的第三方接口在运行时解析。
 
-请仅将本项目用于个人学习与技术研究，遵守当地法律法规并尊重版权；因使用第三方接口产生的后果由使用者自行承担。
+请仅将本项目用于个人学习与技术研究，遵守当地法律法规并尊重版权。
