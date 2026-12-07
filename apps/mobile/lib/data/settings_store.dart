@@ -39,12 +39,46 @@ class DanmakuSource {
       );
 }
 
+class MobileBuildConfig {
+  const MobileBuildConfig({
+    this.tmdbApiKey = '',
+    this.tmdbProxyBase = '',
+    this.accountApiUrl = '',
+    this.cmsSitesJson = '',
+    this.defaultSelectedIdsJson = '',
+    this.danmakuBaseUrl = '',
+    this.danmakuToken = '',
+    this.danmakuName = '',
+  });
+
+  static const fromEnvironment = MobileBuildConfig(
+    tmdbApiKey: String.fromEnvironment('TMDB_API_KEY'),
+    tmdbProxyBase: String.fromEnvironment('TMDB_PROXY_BASE'),
+    accountApiUrl: String.fromEnvironment('BEARTV_API_URL'),
+    cmsSitesJson: String.fromEnvironment('CMS_SITES_JSON'),
+    defaultSelectedIdsJson: String.fromEnvironment('DEFAULT_SELECTED_JSON'),
+    danmakuBaseUrl: String.fromEnvironment('DANMAKU_BASE_URL'),
+    danmakuToken: String.fromEnvironment('DANMAKU_TOKEN'),
+    danmakuName: String.fromEnvironment('DANMAKU_NAME'),
+  );
+
+  final String tmdbApiKey;
+  final String tmdbProxyBase;
+  final String accountApiUrl;
+  final String cmsSitesJson;
+  final String defaultSelectedIdsJson;
+  final String danmakuBaseUrl;
+  final String danmakuToken;
+  final String danmakuName;
+}
+
 /// Mobile-local settings. Storage keys intentionally match TV where the value
 /// shape is shared, while cloud/player implementation remains mobile-specific.
 class MobileSettingsStore {
   MobileSettingsStore({
     SharedPreferences? preferences,
     SecureSessionStore? secureSessionStore,
+    this.buildConfig = MobileBuildConfig.fromEnvironment,
   })  : _override = preferences,
         _secureSession = secureSessionStore ?? SecureSessionStore();
 
@@ -68,23 +102,7 @@ class MobileSettingsStore {
   static const _kDanmakuArea = 'mobileDanmakuArea';
   static const _kDanmakuDefaultSourceId = 'mobileDanmakuDefaultSourceId';
 
-  static String get buildTimeTmdbApiKey =>
-      const String.fromEnvironment('TMDB_API_KEY').trim();
-  static String get buildTimeProxyBase =>
-      const String.fromEnvironment('TMDB_PROXY_BASE').trim();
-  static String get buildTimeAccountApiUrl =>
-      const String.fromEnvironment('BEARTV_API_URL').trim();
-  static String get buildTimeCmsSites =>
-      const String.fromEnvironment('CMS_SITES_JSON').trim();
-  static String get buildTimeSelectedIds =>
-      const String.fromEnvironment('DEFAULT_SELECTED_JSON').trim();
-  static String get buildTimeDanmakuBase =>
-      const String.fromEnvironment('DANMAKU_BASE_URL').trim();
-  static String get buildTimeDanmakuToken =>
-      const String.fromEnvironment('DANMAKU_TOKEN').trim();
-  static String get buildTimeDanmakuName =>
-      const String.fromEnvironment('DANMAKU_NAME').trim();
-
+  final MobileBuildConfig buildConfig;
   final SharedPreferences? _override;
   final SecureSessionStore _secureSession;
   SharedPreferences? _prefs;
@@ -100,35 +118,49 @@ class MobileSettingsStore {
         await _p.remove(_kAccountToken);
       }
     }
-    await _seedOnce(_kApiKey, buildTimeTmdbApiKey);
-    await _seedOnce(_kProxyBase, buildTimeProxyBase);
-    if (buildTimeAccountApiUrl.isNotEmpty) {
-      await setAccountApiUrl(buildTimeAccountApiUrl);
+    await _seedOnce(_kApiKey, buildConfig.tmdbApiKey.trim());
+    await _seedOnce(_kProxyBase, buildConfig.tmdbProxyBase.trim());
+    final accountApiUrl = buildConfig.accountApiUrl.trim();
+    if (accountApiUrl.isNotEmpty &&
+        accountApiUrl != (_p.getString(_kAccountApiUrl)?.trim() ?? '')) {
+      await setAccountApiUrl(accountApiUrl);
     }
-    if (buildTimeCmsSites.isNotEmpty) {
+
+    final buildCms = buildConfig.cmsSitesJson.trim();
+    if (buildCms.isNotEmpty) {
       try {
-        final decoded = jsonDecode(buildTimeCmsSites);
+        final decoded = jsonDecode(buildCms);
         if (decoded is List) {
           final sites = _parseSites(decoded);
           await setCmsSites(sites);
-          if (buildTimeSelectedIds.isNotEmpty) {
-            final selected = jsonDecode(buildTimeSelectedIds);
-            if (selected is List) {
-              await setSelectedSourceIds(selected.map((e) => '$e').toList());
+          final rawSelected = buildConfig.defaultSelectedIdsJson.trim();
+          List<String> selected = const [];
+          if (rawSelected.isNotEmpty) {
+            final decodedSelected = jsonDecode(rawSelected);
+            if (decodedSelected is List) {
+              selected = decodedSelected.map((e) => '$e').toList();
             }
           }
+          final valid = {for (final site in sites) site.id};
+          final requested = selected.where(valid.contains).toList();
+          await setSelectedSourceIds(
+            requested.isEmpty ? [for (final site in sites) site.id] : requested,
+          );
         }
       } on FormatException {
         // Invalid embedded seed leaves the user's saved sources untouched.
       }
     }
-    if (buildTimeDanmakuBase.isNotEmpty && buildTimeDanmakuToken.isNotEmpty) {
+    if (buildConfig.danmakuBaseUrl.trim().isNotEmpty &&
+        buildConfig.danmakuToken.trim().isNotEmpty) {
       await setDanmakuSources([
         DanmakuSource(
           id: 'mobile_danmaku_default',
-          name: buildTimeDanmakuName.isEmpty ? '默认弹幕源' : buildTimeDanmakuName,
-          baseUrl: buildTimeDanmakuBase,
-          token: buildTimeDanmakuToken,
+          name: buildConfig.danmakuName.trim().isEmpty
+              ? '默认弹幕源'
+              : buildConfig.danmakuName.trim(),
+          baseUrl: buildConfig.danmakuBaseUrl.trim(),
+          token: buildConfig.danmakuToken.trim(),
         ),
       ]);
     }
@@ -297,12 +329,14 @@ class MobileSettingsStore {
       return decoded is List
           ? decoded
               .whereType<Map>()
-              .map((row) => DanmakuSource.fromJson(
-                    Map<String, dynamic>.from(row),
-                  ))
-              .where((source) =>
-                  source.baseUrl.trim().isNotEmpty &&
-                  source.token.trim().isNotEmpty)
+              .map(
+                (row) => DanmakuSource.fromJson(Map<String, dynamic>.from(row)),
+              )
+              .where(
+                (source) =>
+                    source.baseUrl.trim().isNotEmpty &&
+                    source.token.trim().isNotEmpty,
+              )
               .toList()
           : const [];
     } catch (_) {
@@ -439,9 +473,7 @@ class MobileSettingsStore {
     final dmBase = text('DANMAKU_BASE_URL');
     final dmToken = text('DANMAKU_TOKEN');
     if ((dmBase == null) != (dmToken == null)) {
-      throw const FormatException(
-        'DANMAKU_BASE_URL 与 DANMAKU_TOKEN 需同时填写',
-      );
+      throw const FormatException('DANMAKU_BASE_URL 与 DANMAKU_TOKEN 需同时填写');
     }
     if (dmBase != null) _requireHttpUrl(dmBase, 'DANMAKU_BASE_URL');
 
@@ -502,13 +534,15 @@ List<CmsSite> _parseSites(List<dynamic> rows) {
       continue;
     }
     ids.add(id);
-    out.add(CmsSite(
-      id: id,
-      name: site.name.trim().isEmpty ? id : site.name.trim(),
-      api: site.api.trim(),
-      detail: site.detail,
-      headers: site.headers,
-    ));
+    out.add(
+      CmsSite(
+        id: id,
+        name: site.name.trim().isEmpty ? id : site.name.trim(),
+        api: site.api.trim(),
+        detail: site.detail,
+        headers: site.headers,
+      ),
+    );
   }
   return out;
 }

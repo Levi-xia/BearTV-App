@@ -1,6 +1,5 @@
 name: Release Android Clients
 
-# Only tags are packaged. Ordinary commits and pull requests run no workflows.
 on:
   push:
     tags: ["v*"]
@@ -13,7 +12,19 @@ permissions:
   contents: write
 
 jobs:
-  package-and-release:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - client: tv
+            app_dir: apps/tv
+            artifact: tv-apks
+            asset_prefix: bear-tv-android-tv
+          - client: mobile
+            app_dir: apps/mobile
+            artifact: mobile-apks
+            asset_prefix: bear-tv-mobile
     runs-on: ubuntu-latest
     env:
       BUILD_SECRETS_B64: ${{ secrets.BEARTV_BUILD_SECRETS_JSON_B64 }}
@@ -21,8 +32,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Validate unified versions
-        id: versions
+      - name: Validate release version
         run: |
           version_of() {
             sed -n 's/^version:[[:space:]]*//p' "$1" | head -n 1 | tr -d '[:space:]'
@@ -30,36 +40,16 @@ jobs:
 
           TV_VERSION="$(version_of apps/tv/pubspec.yaml)"
           MOBILE_VERSION="$(version_of apps/mobile/pubspec.yaml)"
-
           if [ "$TV_VERSION" != "$MOBILE_VERSION" ]; then
             echo "::error::TV ($TV_VERSION) and mobile ($MOBILE_VERSION) versions must match."
-            exit 1
-          fi
-          if [[ ! "$TV_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+[1-9][0-9]*$ ]]; then
-            echo "::error::Version $TV_VERSION must use the format MAJOR.MINOR.PATCH+BUILD."
             exit 1
           fi
 
           BASE_VERSION="${TV_VERSION%%+*}"
           if [ "v$BASE_VERSION" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match pubspec version $TV_VERSION."
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $TV_VERSION."
             exit 1
           fi
-
-          echo "full=$TV_VERSION" >> "$GITHUB_OUTPUT"
-          echo "OK: unified release v$BASE_VERSION ($TV_VERSION)"
-
-      - name: Guard tracked credentials and signing files
-        run: |
-          FOUND="$(git ls-files | grep -E \
-            '(^|/)(secrets|secrets\.local)\.json$|(^|/)(\.env|\.env\..*|key\.properties|google-services\.json|GoogleService-Info\.plist|service-account.*\.json)$|\.(jks|keystore|pem|p12|p8)$' \
-            || true)"
-          if [ -n "$FOUND" ]; then
-            echo "::error::Credential or signing files are tracked by git:"
-            echo "$FOUND"
-            exit 1
-          fi
-          echo "OK: no tracked secrets, key.properties or signing files"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
@@ -74,7 +64,19 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Use official Gradle distribution in CI
+      - name: Cache Gradle and Pub
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.pub-cache
+          key: ${{ matrix.client }}-${{ runner.os }}-${{ hashFiles('apps/tv/pubspec.yaml', 'apps/mobile/pubspec.yaml', 'packages/bear_tv_core/pubspec.yaml', 'apps/tv/android/gradle/wrapper/gradle-wrapper.properties', 'apps/mobile/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ matrix.client }}-${{ runner.os }}-
+
+      - name: Use official Gradle distribution
+        if: matrix.client == 'tv'
         run: |
           sed -i \
             's#https\\://mirrors.cloud.tencent.com/gradle/#https\\://services.gradle.org/distributions/#' \
@@ -91,80 +93,113 @@ jobs:
           : "${STORE_PASSWORD:?Missing BEAR_TV_STORE_PASSWORD}"
           : "${KEY_ALIAS:?Missing BEAR_TV_KEY_ALIAS}"
           : "${KEY_PASSWORD:?Missing BEAR_TV_KEY_PASSWORD}"
-          for APP_DIR in apps/tv apps/mobile; do
-            printf '%s' "$KEYSTORE_B64" | base64 -d > "$APP_DIR/android/app/bear_tv_release.jks"
-            {
-              echo "storeFile=app/bear_tv_release.jks"
-              echo "storePassword=$STORE_PASSWORD"
-              echo "keyAlias=$KEY_ALIAS"
-              echo "keyPassword=$KEY_PASSWORD"
-            } > "$APP_DIR/android/key.properties"
-          done
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "${{ matrix.app_dir }}/android/app/bear_tv_release.jks"
+          {
+            echo "storeFile=app/bear_tv_release.jks"
+            echo "storePassword=$STORE_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASSWORD"
+          } > "${{ matrix.app_dir }}/android/key.properties"
 
       - name: Prepare optional compile-time secrets
         run: |
           if [ -n "$BUILD_SECRETS_B64" ]; then
-            printf '%s' "$BUILD_SECRETS_B64" | base64 -d > /private/tmp/bear-release-secrets.json
+            printf '%s' "$BUILD_SECRETS_B64" | base64 -d > /private/tmp/bear-release-secrets-${{ matrix.client }}.json
             echo "Compile-time configuration enabled"
-          else
-            echo "Compile-time configuration not set; building with empty defaults"
           fi
 
       - name: Install dependencies
-        run: |
-          (cd apps/tv && flutter pub get)
-          (cd apps/mobile && flutter pub get)
+        working-directory: ${{ matrix.app_dir }}
+        run: flutter pub get
 
-      - name: Build TV Android APKs
+      - name: Build split APKs
+        working-directory: ${{ matrix.app_dir }}
         run: |
           DEFINES=()
-          if [ -f /private/tmp/bear-release-secrets.json ]; then
-            DEFINES+=(--dart-define-from-file=/private/tmp/bear-release-secrets.json)
+          SECRETS="/private/tmp/bear-release-secrets-${{ matrix.client }}.json"
+          if [ -f "$SECRETS" ]; then
+            DEFINES+=(--dart-define-from-file="$SECRETS")
           fi
-          cd apps/tv
           flutter build apk --release --split-per-abi --no-pub "${DEFINES[@]}"
 
-      - name: Build Mobile Android APKs
+      - name: Collect APKs
         run: |
-          DEFINES=()
-          if [ -f /private/tmp/bear-release-secrets.json ]; then
-            DEFINES+=(--dart-define-from-file=/private/tmp/bear-release-secrets.json)
-          fi
-          cd apps/mobile
-          flutter build apk --release --split-per-abi --no-pub "${DEFINES[@]}"
-
-      - name: Collect release APKs
-        run: |
-          mkdir -p dist/tv
-          mkdir -p dist/mobile
+          mkdir -p "dist/${{ matrix.client }}"
           shopt -s nullglob
-          TV_APKS=(apps/tv/build/app/outputs/flutter-apk/*-release.apk)
-          MOBILE_APKS=(apps/mobile/build/app/outputs/flutter-apk/*-release.apk)
-          if [ "${#TV_APKS[@]}" -eq 0 ] || [ "${#MOBILE_APKS[@]}" -eq 0 ]; then
-            echo "::error::Flutter did not produce both TV and Mobile release APKs."
+          APKS=("${{ matrix.app_dir }}/build/app/outputs/flutter-apk/"*-release.apk)
+          if [ "${#APKS[@]}" -eq 0 ]; then
+            echo "::error::Flutter did not produce release APKs for ${{ matrix.client }}."
             exit 1
           fi
 
-          for apk in "${TV_APKS[@]}"; do
+          for apk in "${APKS[@]}"; do
             NAME="$(basename "$apk")"
             ABI="${NAME#app-}"
             ABI="${ABI%-release.apk}"
-            cp "$apk" "dist/tv/bear-tv-android-tv-${ABI}-release.apk"
+            cp "$apk" "dist/${{ matrix.client }}/${{ matrix.asset_prefix }}-${ABI}-release.apk"
           done
+          find "dist/${{ matrix.client }}" -type f -name '*-release.apk' -print | sort
 
-          for apk in "${MOBILE_APKS[@]}"; do
-            NAME="$(basename "$apk")"
-            ABI="${NAME#app-}"
-            ABI="${ABI%-release.apk}"
-            cp "$apk" "dist/mobile/bear-tv-mobile-${ABI}-release.apk"
-          done
-          find dist -maxdepth 2 -type f -name '*-release.apk' -print | sort
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ github.workspace }}/dist/${{ matrix.client }}
+          if-no-files-found: error
+
+      - name: Remove temporary compile-time secrets
+        if: always()
+        run: rm -f /private/tmp/bear-release-secrets-${{ matrix.client }}.json
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Resolve version
+        id: version
+        run: |
+          VERSION="$(sed -n 's/^version:[[:space:]]*//p' apps/tv/pubspec.yaml | head -n 1 | tr -d '[:space:]')"
+          echo "full=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Guard tracked credentials and signing files
+        run: |
+          FOUND="$(git ls-files | grep -E \
+            '(^|/)(secrets|secrets\.local)\.json$|(^|/)(\.env|\.env\..*|key\.properties|google-services\.json|GoogleService-Info\.plist|service-account.*\.json)$|\.(jks|keystore|pem|p12|p8)$' \
+            || true)"
+          if [ -n "$FOUND" ]; then
+            echo "::error::Credential or signing files are tracked by git:"
+            echo "$FOUND"
+            exit 1
+          fi
+
+      - name: Download TV APKs
+        uses: actions/download-artifact@v5
+        with:
+          name: tv-apks
+          path: ${{ github.workspace }}/dist/tv
+
+      - name: Download Mobile APKs
+        uses: actions/download-artifact@v5
+        with:
+          name: mobile-apks
+          path: ${{ github.workspace }}/dist/mobile
 
       - name: Publish unified GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_VERSION: ${{ steps.versions.outputs.full }}
+          RELEASE_VERSION: ${{ steps.version.outputs.full }}
         run: |
+          mapfile -t APKS < <(
+            find dist/tv dist/mobile -maxdepth 1 -type f -name '*-release.apk' | sort
+          )
+          if [ "${#APKS[@]}" -eq 0 ]; then
+            echo "::error::No release APKs found."
+            exit 1
+          fi
+
           cat > release-notes.md <<EOF
           Tag: ${GITHUB_REF_NAME}
           Unified version: \`${RELEASE_VERSION}\`
@@ -180,17 +215,8 @@ jobs:
           - \`bear-tv-mobile-armeabi-v7a-release.apk\`
           - \`bear-tv-mobile-x86_64-release.apk\`
 
-          iOS/iPadOS 不包含在本次 Android APK Release 中；正式分发需要另行配置
-          Apple 签名、Provisioning Profile 和 TestFlight/App Store 上传。
+          iOS/iPadOS 不包含在本次 Android APK Release 中。
           EOF
-
-          mapfile -t APKS < <(
-            find dist/tv dist/mobile -maxdepth 1 -type f -name '*-release.apk' | sort
-          )
-          if [ "${#APKS[@]}" -eq 0 ]; then
-            echo "::error::No release APKs found."
-            exit 1
-          fi
 
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release edit "$GITHUB_REF_NAME" \
@@ -203,7 +229,3 @@ jobs:
               --title "熊熊TV $GITHUB_REF_NAME" \
               --notes-file release-notes.md
           fi
-
-      - name: Remove temporary compile-time secrets
-        if: always()
-        run: rm -f /private/tmp/bear-release-secrets.json

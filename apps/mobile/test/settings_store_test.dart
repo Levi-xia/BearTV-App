@@ -1,3 +1,4 @@
+import 'package:bear_tv_core/bear_tv_core.dart';
 import 'package:bear_tv_mobile/data/settings_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -68,32 +69,141 @@ void main() {
     expect(second.danmakuScrollSeconds, 15);
   });
 
-  test('persists the default danmaku source and falls back when removed',
+  test(
+    'persists the default danmaku source and falls back when removed',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final first = MobileSettingsStore();
+      await first.init();
+      const sourceA = DanmakuSource(
+        id: 'a',
+        name: 'A',
+        baseUrl: 'https://a.example.com',
+        token: 'token-a',
+      );
+      const sourceB = DanmakuSource(
+        id: 'b',
+        name: 'B',
+        baseUrl: 'https://b.example.com',
+        token: 'token-b',
+      );
+      await first.setDanmakuSources([sourceA, sourceB]);
+      await first.setDanmakuDefaultSourceId('b');
+
+      final second = MobileSettingsStore();
+      await second.init();
+      expect(second.danmakuDefaultSourceId, 'b');
+
+      await second.setDanmakuSources([sourceA]);
+      expect(second.danmakuDefaultSourceId, 'a');
+    },
+  );
+
+  test('build sources overwrite saved sections like TV', () async {
+    SharedPreferences.setMockInitialValues({});
+    const cmsJson =
+        '[{"id":"seed","name":"Seed","api":"https://seed.example/api"}]';
+    const firstBuild = MobileBuildConfig(
+      tmdbApiKey: 'seed-key',
+      tmdbProxyBase: 'https://seed-proxy.example',
+      accountApiUrl: 'https://seed-api.example',
+      cmsSitesJson: cmsJson,
+      defaultSelectedIdsJson: '["seed"]',
+      danmakuBaseUrl: 'https://seed-danmaku.example',
+      danmakuToken: 'seed-token',
+      danmakuName: 'Seed danmaku',
+    );
+    final first = MobileSettingsStore(buildConfig: firstBuild);
+    await first.init();
+
+    expect(first.tmdbApiKey, 'seed-key');
+    expect(first.accountApiUrl, 'https://seed-api.example');
+    expect(first.cmsSites.single.id, 'seed');
+    expect(first.danmakuSources.single.id, 'mobile_danmaku_default');
+
+    const manualSource = DanmakuSource(
+      id: 'manual',
+      name: 'Manual',
+      baseUrl: 'https://manual-danmaku.example',
+      token: 'manual-token',
+    );
+    await first.setTmdbApiKey('manual-key');
+    await first.setProxyBase('https://manual-proxy.example');
+    await first.setAccountApiUrl('https://manual-api.example');
+    await first.setCmsSites(const [
+      CmsSite(id: 'manual', name: 'Manual', api: 'https://manual.example/api'),
+    ]);
+    await first.setSelectedSourceIds(const ['manual']);
+    await first.setDanmakuSources(const [manualSource]);
+
+    const upgradedBuild = MobileBuildConfig(
+      tmdbApiKey: 'new-seed-key',
+      tmdbProxyBase: 'https://new-proxy.example',
+      accountApiUrl: 'https://new-api.example',
+      cmsSitesJson:
+          '[{"id":"new","name":"New","api":"https://new.example/api"}]',
+      defaultSelectedIdsJson: '["new"]',
+      danmakuBaseUrl: 'https://new-danmaku.example',
+      danmakuToken: 'new-token',
+    );
+    final restarted = MobileSettingsStore(buildConfig: upgradedBuild);
+    await restarted.init();
+
+    expect(restarted.tmdbApiKey, 'manual-key');
+    expect(restarted.proxyBase, 'https://manual-proxy.example');
+    expect(restarted.accountApiUrl, 'https://new-api.example');
+    expect(restarted.cmsSites.single.id, 'new');
+    expect(restarted.selectedSourceIds, ['new']);
+    expect(
+      restarted.danmakuSources.single.baseUrl,
+      'https://new-danmaku.example',
+    );
+  });
+
+  test(
+    'an empty saved danmaku list is replaced by the build source like TV',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      const build = MobileBuildConfig(
+        danmakuBaseUrl: 'https://seed-danmaku.example',
+        danmakuToken: 'seed-token',
+      );
+      final first = MobileSettingsStore(buildConfig: build);
+      await first.init();
+      await first.setDanmakuSources(const []);
+
+      final restarted = MobileSettingsStore(buildConfig: build);
+      await restarted.init();
+      expect(restarted.danmakuSources, hasLength(1));
+      expect(
+        restarted.danmakuSources.single.baseUrl,
+        'https://seed-danmaku.example',
+      );
+    },
+  );
+
+  test('build CMS and account replace cleared values, TMDB stays cleared',
       () async {
     SharedPreferences.setMockInitialValues({});
-    final first = MobileSettingsStore();
+    const build = MobileBuildConfig(
+      tmdbApiKey: 'seed-key',
+      accountApiUrl: 'https://seed-api.example',
+      cmsSitesJson:
+          '[{"id":"seed","name":"Seed","api":"https://seed.example/api"}]',
+    );
+    final first = MobileSettingsStore(buildConfig: build);
     await first.init();
-    const sourceA = DanmakuSource(
-      id: 'a',
-      name: 'A',
-      baseUrl: 'https://a.example.com',
-      token: 'token-a',
-    );
-    const sourceB = DanmakuSource(
-      id: 'b',
-      name: 'B',
-      baseUrl: 'https://b.example.com',
-      token: 'token-b',
-    );
-    await first.setDanmakuSources([sourceA, sourceB]);
-    await first.setDanmakuDefaultSourceId('b');
+    await first.setTmdbApiKey('');
+    await first.setAccountApiUrl('');
+    await first.setCmsSites(const []);
+    await first.setSelectedSourceIds(const []);
 
-    final second = MobileSettingsStore();
-    await second.init();
-    expect(second.danmakuDefaultSourceId, 'b');
-
-    await second.setDanmakuSources([sourceA]);
-    expect(second.danmakuDefaultSourceId, 'a');
+    final restarted = MobileSettingsStore(buildConfig: build);
+    await restarted.init();
+    expect(restarted.tmdbApiKey, isEmpty);
+    expect(restarted.accountApiUrl, 'https://seed-api.example');
+    expect(restarted.cmsSites.single.id, 'seed');
+    expect(restarted.selectedSourceIds, ['seed']);
   });
 
   test('uses full-opacity top-quarter danmaku defaults', () async {
