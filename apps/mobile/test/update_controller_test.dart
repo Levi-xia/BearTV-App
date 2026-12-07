@@ -9,7 +9,7 @@ import 'package:http/testing.dart';
 void main() {
   test('version comparison and ABI preference', () {
     expect(compareVersions('0.2.10', '0.2.9'), greaterThan(0));
-    expect(compareVersions('v0.2.4+27', '0.2.4'), 0);
+    expect(compareVersions('v0.2.5+28', '0.2.5'), 0);
     expect(
       pickAbi(const ['x86_64', 'arm64-v8a']),
       'x86_64',
@@ -23,20 +23,20 @@ void main() {
         'https://raw.githubusercontent.com/'
         'Levi-xia/BearTV-App/main/apps/mobile/pubspec.yaml',
       );
-      return http.Response('version: 0.2.5+28\n', 200);
+      return http.Response('version: 0.2.6+29\n', 200);
     });
     final checker = MobileReleaseChecker(client: client);
     final release = await checker.fetchLatest();
 
-    expect(release.version, '0.2.5+28');
+    expect(release.version, '0.2.6+29');
     expect(
       checker.apkDownloadUrls(release, 'arm64-v8a').first,
       'https://github.com/Levi-xia/BearTV-App/releases/download/'
-      'v0.2.5/bear-tv-mobile-arm64-v8a-release.apk',
+      'v0.2.6/bear-tv-mobile-arm64-v8a-release.apk',
     );
     expect(
       checker.releasePageUrl(release),
-      'https://github.com/Levi-xia/BearTV-App/releases/tag/v0.2.5',
+      'https://github.com/Levi-xia/BearTV-App/releases/tag/v0.2.6',
     );
   });
 
@@ -45,7 +45,7 @@ void main() {
     addTearDown(() => temp.delete(recursive: true));
     final platform = _FakePlatform(temp.path);
     final controller = MobileUpdateController(
-      checker: _FakeChecker(const ReleaseInfo(version: '0.2.5+28')),
+      checker: _FakeChecker(const ReleaseInfo(version: '0.2.6+29')),
       platform: platform,
       androidInstallSupported: true,
     );
@@ -69,7 +69,7 @@ void main() {
       supportedAbis: const [],
     );
     final controller = MobileUpdateController(
-      checker: _FakeChecker(const ReleaseInfo(version: '0.2.5+28')),
+      checker: _FakeChecker(const ReleaseInfo(version: '0.2.6+29')),
       platform: platform,
       androidInstallSupported: false,
     );
@@ -86,7 +86,7 @@ void main() {
     await controller.openReleasePage();
     expect(
       platform.openedUrl,
-      'https://github.com/Levi-xia/BearTV-App/releases/tag/v0.2.5',
+      'https://github.com/Levi-xia/BearTV-App/releases/tag/v0.2.6',
     );
   });
 }
@@ -126,8 +126,8 @@ class _FakePlatform implements MobileUpdaterPlatform {
 
   @override
   Future<AppVersionInfo> getAppInfo() async => AppVersionInfo(
-        versionName: '0.2.4',
-        versionCode: 27,
+        versionName: '0.2.5',
+        versionCode: 28,
         supportedAbis: supportedAbis,
       );
 

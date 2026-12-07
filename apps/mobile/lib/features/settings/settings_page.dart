@@ -227,9 +227,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('熊熊TV Mobile 0.2.4'),
-                    SizedBox(height: 4),
-                    Text('页面独立迭代；TV 与 Mobile 使用统一版本发布。'),
+                    Text('熊熊TV Mobile 0.2.5'),
                   ],
                 ),
               ),
