@@ -59,6 +59,7 @@ void main() {
     await first.setDanmakuFontSize(24);
     await first.setDanmakuOpacity(0.65);
     await first.setDanmakuArea(0.8);
+    await first.setDanmakuScrollSeconds(9);
 
     final second = MobileSettingsStore();
     await second.init();
@@ -66,7 +67,7 @@ void main() {
     expect(second.danmakuFontSize, 24);
     expect(second.danmakuOpacity, 0.65);
     expect(second.danmakuArea, 0.8);
-    expect(second.danmakuScrollSeconds, 15);
+    expect(second.danmakuScrollSeconds, 9);
   });
 
   test(
@@ -205,6 +206,6 @@ void main() {
 
     expect(settings.danmakuOpacity, 1);
     expect(settings.danmakuArea, 0.3);
-    expect(settings.danmakuScrollSeconds, 15);
+    expect(settings.danmakuScrollSeconds, 12);
   });
 }

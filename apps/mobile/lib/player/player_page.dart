@@ -2281,10 +2281,15 @@ class _SpeedSettingsPanel extends StatelessWidget {
                 onClose: onClose,
               ),
               Expanded(
-                child: ListView.separated(
+                child: GridView.builder(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 2,
+                    mainAxisExtent: 58,
+                    crossAxisSpacing: 10,
+                    mainAxisSpacing: 10,
+                  ),
                   itemCount: kMobilePlaybackRates.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 8),
                   itemBuilder: (context, index) {
                     final speed = kMobilePlaybackRates[index];
                     final selected = speed == controller.speed;
@@ -2300,40 +2305,57 @@ class _SpeedSettingsPanel extends StatelessWidget {
                               : AppColors.glassBorder,
                         ),
                       ),
+                      clipBehavior: Clip.antiAlias,
                       child: InkWell(
-                        borderRadius: BorderRadius.circular(14),
                         onTap: () async {
                           Navigator.pop(context);
                           await controller.setSpeed(speed);
                         },
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 13,
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(
-                                selected
-                                    ? Icons.check_circle_rounded
-                                    : Icons.speed_rounded,
-                                color: selected
-                                    ? AppColors.accent2
-                                    : AppColors.text,
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Text(
-                                  speed == 1
-                                      ? '${_trimRate(speed)}x · 正常'
-                                      : '${_trimRate(speed)}x',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
+                        child: Stack(
+                          children: [
+                            Center(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    '${_trimRate(speed)}x',
+                                    style: TextStyle(
+                                      fontSize: 17,
+                                      fontWeight: selected
+                                          ? FontWeight.w900
+                                          : FontWeight.w700,
+                                      color: selected
+                                          ? AppColors.text
+                                          : AppColors.textDim,
+                                    ),
                                   ),
+                                  if (speed == 1) ...[
+                                    const SizedBox(height: 1),
+                                    Text(
+                                      '正常',
+                                      style: TextStyle(
+                                        color: selected
+                                            ? AppColors.accent2
+                                            : AppColors.textDim,
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            if (selected)
+                              const Positioned(
+                                top: 7,
+                                right: 8,
+                                child: Icon(
+                                  Icons.check_circle_rounded,
+                                  size: 16,
+                                  color: AppColors.accent2,
                                 ),
                               ),
-                            ],
-                          ),
+                          ],
                         ),
                       ),
                     );
@@ -2562,38 +2584,22 @@ class _DanmakuSettingsPanelState extends State<_DanmakuSettingsPanel> {
                     onClose: widget.onClose,
                     horizontalPadding: 0,
                   ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('显示弹幕'),
-                    value: settings.danmakuEnabled,
-                    onChanged: _setEnabled,
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppColors.glass,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      [
-                        if (widget.danmaku.activeSource != null)
-                          widget.danmaku.activeSource!.label,
-                        widget.danmaku.status.isEmpty
-                            ? '自动按片名和集数匹配弹幕'
-                            : widget.danmaku.status,
-                      ].join(' · '),
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: AppColors.textDim,
-                        fontSize: 13,
-                      ),
+                  const SizedBox(height: 2),
+                  _PanelCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _DanmakuToggleRow(
+                          value: settings.danmakuEnabled,
+                          onChanged: _setEnabled,
+                        ),
+                        const SizedBox(height: 10),
+                        _DanmakuStatusBox(danmaku: widget.danmaku),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 20),
+                  const _PanelLabel('手动匹配'),
                   TextField(
                     controller: _query,
                     textInputAction: TextInputAction.search,
@@ -2619,74 +2625,118 @@ class _DanmakuSettingsPanelState extends State<_DanmakuSettingsPanel> {
                   ),
                   if (widget.danmaku.loading) const LinearProgressIndicator(),
                   if (widget.danmaku.matches.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    const Text(
-                      '匹配结果',
-                      style: TextStyle(fontWeight: FontWeight.w800),
-                    ),
-                    for (final match in widget.danmaku.matches.take(8))
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        dense: true,
-                        title: Text(match.label),
-                        subtitle: Text('episodeId ${match.episodeId}'),
-                        trailing: const Icon(Icons.chevron_right_rounded),
-                        onTap: () {
-                          unawaited(
-                            widget.danmaku.useMatch(match).then((_) {
-                              if (mounted) widget.onChanged();
-                            }),
-                          );
-                        },
+                    const SizedBox(height: 8),
+                    _PanelCard(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 4,
                       ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const Padding(
+                            padding: EdgeInsets.only(top: 8, bottom: 2),
+                            child: Text(
+                              '匹配结果',
+                              style: TextStyle(fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                          for (final match in widget.danmaku.matches.take(8))
+                            ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              dense: true,
+                              title: Text(match.label),
+                              subtitle: Text('episodeId ${match.episodeId}'),
+                              trailing: const Icon(Icons.chevron_right_rounded),
+                              onTap: () {
+                                unawaited(
+                                  widget.danmaku.useMatch(match).then((_) {
+                                    if (mounted) widget.onChanged();
+                                  }),
+                                );
+                              },
+                            ),
+                        ],
+                      ),
+                    ),
                   ],
-                  const SizedBox(height: 18),
-                  const _PanelLabel('显示效果'),
-                  _DanmakuSlider(
-                    title: '字号',
-                    valueLabel: '${settings.danmakuFontSize.round()}',
-                    value: settings.danmakuFontSize,
-                    min: 12,
-                    max: 32,
-                    divisions: 20,
-                    onChanged: (value) {
-                      unawaited(settings.setDanmakuFontSize(value));
-                      setState(() {});
-                      widget.onChanged();
-                    },
-                  ),
-                  _DanmakuSlider(
-                    title: '透明度',
-                    valueLabel: '${(settings.danmakuOpacity * 100).round()}%',
-                    value: settings.danmakuOpacity,
-                    min: 0.2,
-                    max: 1,
-                    divisions: 16,
-                    onChanged: (value) {
-                      unawaited(settings.setDanmakuOpacity(value));
-                      setState(() {});
-                      widget.onChanged();
-                    },
-                  ),
-                  _DanmakuSlider(
-                    title: '显示区域',
-                    valueLabel: '${(settings.danmakuArea * 100).round()}%',
-                    value: settings.danmakuArea,
-                    min: 0.25,
-                    max: 1,
-                    divisions: 15,
-                    onChanged: (value) {
-                      unawaited(settings.setDanmakuArea(value));
-                      setState(() {});
-                      widget.onChanged();
-                    },
-                  ),
+                  if (settings.danmakuEnabled) ...[
+                    const SizedBox(height: 20),
+                    const _PanelLabel('显示效果'),
+                    _PanelCard(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _DanmakuSlider(
+                            title: '字号',
+                            valueLabel: '${settings.danmakuFontSize.round()}',
+                            value: settings.danmakuFontSize,
+                            min: 12,
+                            max: 32,
+                            divisions: 20,
+                            onChanged: (value) {
+                              unawaited(
+                                settings.setDanmakuFontSize(value),
+                              );
+                              setState(() {});
+                              widget.onChanged();
+                            },
+                          ),
+                          _DanmakuSpeedPicker(
+                            value: settings.danmakuScrollSeconds,
+                            onChanged: (value) {
+                              unawaited(
+                                settings.setDanmakuScrollSeconds(value),
+                              );
+                              setState(() {});
+                              widget.onChanged();
+                            },
+                          ),
+                          _DanmakuSlider(
+                            title: '透明度',
+                            valueLabel:
+                                '${(settings.danmakuOpacity * 100).round()}%',
+                            value: settings.danmakuOpacity,
+                            min: 0.2,
+                            max: 1,
+                            divisions: 16,
+                            onChanged: (value) {
+                              unawaited(
+                                settings.setDanmakuOpacity(value),
+                              );
+                              setState(() {});
+                              widget.onChanged();
+                            },
+                          ),
+                          _DanmakuSlider(
+                            title: '显示区域',
+                            valueLabel:
+                                '${(settings.danmakuArea * 100).round()}%',
+                            value: settings.danmakuArea,
+                            min: 0.25,
+                            max: 1,
+                            divisions: 15,
+                            onChanged: (value) {
+                              unawaited(settings.setDanmakuArea(value));
+                              setState(() {});
+                              widget.onChanged();
+                            },
+                          ),
+                          const SizedBox(height: 2),
+                          const Divider(height: 20),
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: OutlinedButton.icon(
+                              onPressed: _reset,
+                              icon: const Icon(Icons.restart_alt_rounded),
+                              label: const Text('恢复默认'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 8),
-                  OutlinedButton.icon(
-                    onPressed: _reset,
-                    icon: const Icon(Icons.restart_alt_rounded),
-                    label: const Text('恢复默认'),
-                  ),
                 ],
               ),
             ),
@@ -2718,10 +2768,230 @@ class _DanmakuSettingsPanelState extends State<_DanmakuSettingsPanel> {
       settings.setDanmakuFontSize(18),
       settings.setDanmakuOpacity(1),
       settings.setDanmakuArea(0.25),
+      settings.setDanmakuScrollSeconds(12),
     ]);
     if (mounted) setState(() {});
     widget.onChanged();
   }
+}
+
+class _PanelCard extends StatelessWidget {
+  const _PanelCard({
+    required this.child,
+    this.padding = const EdgeInsets.all(14),
+  });
+
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+        decoration: BoxDecoration(
+          color: AppColors.glass,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: AppColors.glassBorder),
+        ),
+        child: Padding(padding: padding, child: child),
+      );
+}
+
+class _DanmakuToggleRow extends StatelessWidget {
+  const _DanmakuToggleRow({required this.value, required this.onChanged});
+
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) => Row(
+        children: [
+          const Icon(
+            Icons.subtitles_rounded,
+            size: 20,
+            color: AppColors.accent2,
+          ),
+          const SizedBox(width: 10),
+          const Expanded(
+            child: Text(
+              '显示弹幕',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+          Switch(
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            value: value,
+            onChanged: onChanged,
+          ),
+        ],
+      );
+}
+
+class _DanmakuStatusBox extends StatelessWidget {
+  const _DanmakuStatusBox({required this.danmaku});
+
+  final MobileDanmakuController danmaku;
+
+  @override
+  Widget build(BuildContext context) {
+    final source = danmaku.activeSource?.label;
+    final status = danmaku.status.isEmpty ? '自动按片名和集数匹配弹幕' : danmaku.status;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(11),
+        border: Border.all(color: const Color(0x14FFFFFF)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.only(top: 1),
+            child: Icon(
+              Icons.auto_awesome_rounded,
+              size: 15,
+              color: AppColors.textDim,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              [if (source != null) source, status].join(' · '),
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: AppColors.textDim,
+                fontSize: 12.5,
+                height: 1.45,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+const _kMobileDanmakuSpeeds = <double>[12, 9, 6];
+const _kMobileDanmakuSpeedLabels = <String>['慢', '中', '快'];
+
+class _DanmakuSpeedPicker extends StatelessWidget {
+  const _DanmakuSpeedPicker({required this.value, required this.onChanged});
+
+  final double value;
+  final ValueChanged<double> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final selectedIndex = _kMobileDanmakuSpeeds.indexWhere(
+      (speed) => (speed - value).abs() < 0.01,
+    );
+    final selectedLabel = selectedIndex < 0
+        ? '${value.round()} 秒'
+        : _kMobileDanmakuSpeedLabels[selectedIndex];
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  '速度',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
+              Text(
+                selectedLabel,
+                style: const TextStyle(
+                  color: AppColors.textDim,
+                  fontSize: 13,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 7),
+          Row(
+            children: [
+              for (var i = 0; i < _kMobileDanmakuSpeeds.length; i++) ...[
+                if (i > 0) const SizedBox(width: 8),
+                Expanded(
+                  child: _DanmakuSpeedChoice(
+                    label: _kMobileDanmakuSpeedLabels[i],
+                    seconds: _kMobileDanmakuSpeeds[i],
+                    selected: i == selectedIndex,
+                    onTap: () => onChanged(_kMobileDanmakuSpeeds[i]),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DanmakuSpeedChoice extends StatelessWidget {
+  const _DanmakuSpeedChoice({
+    required this.label,
+    required this.seconds,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final double seconds;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        selected: selected,
+        label: '$label，${seconds.round()} 秒滚动',
+        child: Material(
+          color: selected
+              ? AppColors.accent.withValues(alpha: 0.24)
+              : Colors.black.withValues(alpha: 0.14),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+            side: BorderSide(
+              color: selected ? AppColors.accent2 : AppColors.glassBorder,
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: SizedBox(
+              height: 38,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (selected) ...[
+                    const Icon(
+                      Icons.check_rounded,
+                      size: 15,
+                      color: AppColors.accent2,
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  Text(
+                    label,
+                    style: TextStyle(
+                      color: selected ? AppColors.text : AppColors.textDim,
+                      fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
 }
 
 class _PanelLabel extends StatelessWidget {

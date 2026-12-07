@@ -100,6 +100,7 @@ class MobileSettingsStore {
   static const _kDanmakuFontSize = 'mobileDanmakuFontSize';
   static const _kDanmakuOpacity = 'mobileDanmakuOpacity';
   static const _kDanmakuArea = 'mobileDanmakuArea';
+  static const _kDanmakuScrollSeconds = 'mobileDanmakuScrollSeconds';
   static const _kDanmakuDefaultSourceId = 'mobileDanmakuDefaultSourceId';
 
   final MobileBuildConfig buildConfig;
@@ -403,7 +404,10 @@ class MobileSettingsStore {
   Future<void> setDanmakuArea(double value) =>
       _p.setDouble(_kDanmakuArea, value.clamp(0.25, 1).toDouble());
 
-  double get danmakuScrollSeconds => 15;
+  double get danmakuScrollSeconds =>
+      (_p.getDouble(_kDanmakuScrollSeconds) ?? 12).clamp(6, 15).toDouble();
+  Future<void> setDanmakuScrollSeconds(double value) =>
+      _p.setDouble(_kDanmakuScrollSeconds, value.clamp(6, 15).toDouble());
 
   Future<int> importConfig(String rawUrl, {http.Client? client}) async {
     final uri = Uri.tryParse(rawUrl.trim());
