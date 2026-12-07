@@ -15,6 +15,7 @@ import '../data/downloads/download_models.dart';
 import '../features/downloads/downloads_page.dart';
 import '../widgets/danmaku_overlay.dart';
 import 'mobile_player_controller.dart';
+import 'player_lock_policy.dart';
 
 Future<void> openVod(
   BuildContext context,
@@ -67,6 +68,8 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   String? _gestureLabel;
   Timer? _gestureTimer;
   bool _fullscreen = false;
+  bool _isLocked = false;
+  bool _lockUiVisible = false;
   bool _isTablet = false;
   bool _descriptionExpanded = false;
   String _structureSignature = '';
@@ -144,17 +147,36 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   }
 
   void _showControls() {
+    if (_isLocked) return;
     controlsTimer?.cancel();
     if (!controlsVisible) setState(() => controlsVisible = true);
-    controlsTimer = Timer(const Duration(seconds: 4), () {
+    controlsTimer = Timer(const Duration(seconds: 5), () {
       if (mounted) setState(() => controlsVisible = false);
     });
   }
 
   void _toggleControls() {
+    if (_isLocked) {
+      setState(() => _lockUiVisible = !_lockUiVisible);
+      return;
+    }
     controlsTimer?.cancel();
     setState(() => controlsVisible = !controlsVisible);
     if (controlsVisible) _showControls();
+  }
+
+  void _setLocked(bool value) {
+    controlsTimer?.cancel();
+    _dragStartPosition = null;
+    _dragAccumulated = Duration.zero;
+    _seekPreview = null;
+    _resumeAfterScrub = false;
+    setState(() {
+      _isLocked = value;
+      _lockUiVisible = value && !_fullscreen;
+      controlsVisible = !value;
+    });
+    if (!value) _showControls();
   }
 
   Future<void> _lockInlineOrientation() => _isTablet
@@ -169,7 +191,8 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     controlsTimer?.cancel();
     setState(() {
       _fullscreen = value;
-      controlsVisible = true;
+      controlsVisible = !_isLocked;
+      if (_isLocked) _lockUiVisible = !value;
     });
     if (value) {
       await SystemChrome.setPreferredOrientations(const [
@@ -206,10 +229,12 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     final controller = playback;
     if (controller == null) return const SizedBox.shrink();
     return PopScope(
-      canPop: !_fullscreen,
+      canPop: !_fullscreen && !_isLocked,
       onPopInvokedWithResult: (didPop, result) {
         if (didPop) {
           unawaited(controller.saveProgress());
+        } else if (_isLocked) {
+          setState(() => _lockUiVisible = true);
         } else if (_fullscreen) {
           unawaited(_setFullscreen(false));
         }
@@ -273,15 +298,17 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     final raw = controller.video.raw;
     final settings = controller.app.settings;
     final playbackBusy = controller.loading || controller.changingEpisode;
-    final controlsInteractive = controlsVisible && !playbackBusy;
+    final controlsInteractive = controlsVisible && !playbackBusy && !_isLocked;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: _toggleControls,
       onDoubleTap: () {
+        if (_isLocked) return;
         unawaited(controller.togglePlay());
         _showControls();
       },
       onHorizontalDragStart: (details) {
+        if (_isLocked) return;
         _dragStartPosition = controller.value?.position ?? Duration.zero;
         _dragAccumulated = Duration.zero;
         _seekPreview = _dragStartPosition;
@@ -289,6 +316,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
         if (_resumeAfterScrub) unawaited(controller.video.pause());
       },
       onHorizontalDragUpdate: (details) {
+        if (_isLocked) return;
         final start = _dragStartPosition;
         if (start == null) return;
         final duration = controller.value?.duration ?? Duration.zero;
@@ -306,6 +334,13 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
         setState(() {});
       },
       onHorizontalDragEnd: (details) {
+        if (_isLocked) {
+          _dragStartPosition = null;
+          _dragAccumulated = Duration.zero;
+          _seekPreview = null;
+          _resumeAfterScrub = false;
+          return;
+        }
         final preview = _seekPreview;
         final resumeAfter = _resumeAfterScrub;
         _dragStartPosition = null;
@@ -320,6 +355,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
         }
       },
       onHorizontalDragCancel: () {
+        if (_isLocked) return;
         final resumeAfter = _resumeAfterScrub;
         _dragStartPosition = null;
         _dragAccumulated = Duration.zero;
@@ -329,6 +365,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
         if (resumeAfter) unawaited(controller.video.play());
       },
       onVerticalDragUpdate: (details) {
+        if (_isLocked) return;
         final width = MediaQuery.sizeOf(context).width;
         final delta = -(details.primaryDelta ?? 0) / 220;
         if (details.localPosition.dx < width / 2) {
@@ -444,6 +481,38 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
               ),
             ),
           ),
+          if (!playbackBusy &&
+              shouldShowPlayerLockButton(
+                locked: _isLocked,
+                controlsVisible: controlsVisible,
+                lockUiVisible: _lockUiVisible,
+              ))
+            Positioned(
+              left: fullscreen ? 18 : 10,
+              top: 0,
+              bottom: 0,
+              width: 48,
+              child: Center(
+                child: _PlayerLockButton(
+                  locked: _isLocked,
+                  onPressed: () => _setLocked(!_isLocked),
+                ),
+              ),
+            ),
+          if (!playbackBusy &&
+              shouldShowPlayerLockedProgress(
+                locked: _isLocked,
+                lockUiVisible: _lockUiVisible,
+              ))
+            Positioned(
+              left: fullscreen ? 16 : 10,
+              right: fullscreen ? 16 : 10,
+              bottom: fullscreen ? 10 : 4,
+              child: SafeArea(
+                top: false,
+                child: _PlayerLockedProgress(controller: controller),
+              ),
+            ),
         ],
       ),
     );
@@ -1039,6 +1108,157 @@ class _PlaybackCacheBadge extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+class _PlayerLockButton extends StatelessWidget {
+  const _PlayerLockButton({required this.locked, required this.onPressed});
+
+  final bool locked;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        label: locked ? '解锁屏幕' : '锁定屏幕',
+        child: Tooltip(
+          message: locked ? '解锁屏幕' : '锁定屏幕',
+          child: IconButton(
+            onPressed: onPressed,
+            style: IconButton.styleFrom(
+              foregroundColor: Colors.white,
+              backgroundColor: Colors.black.withValues(alpha: 0.48),
+              minimumSize: const Size.square(44),
+              maximumSize: const Size.square(44),
+              padding: EdgeInsets.zero,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(22),
+                side: const BorderSide(color: Color(0x33FFFFFF)),
+              ),
+            ),
+            icon: Icon(
+              locked ? Icons.lock_rounded : Icons.lock_open_rounded,
+              size: 21,
+            ),
+          ),
+        ),
+      );
+}
+
+class _PlayerLockedProgress extends StatelessWidget {
+  const _PlayerLockedProgress({required this.controller});
+
+  final MobilePlaybackController controller;
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+        animation: controller,
+        builder: (context, _) {
+          final value = controller.value;
+          final duration = value?.duration ?? Duration.zero;
+          final current = controller.seeking
+              ? controller.seekTarget
+              : value?.position ?? Duration.zero;
+          final totalMs = duration.inMilliseconds;
+          final progress = totalMs <= 0
+              ? 0.0
+              : (current.inMilliseconds / totalMs).clamp(0.0, 1.0).toDouble();
+          final buffered = totalMs <= 0
+              ? 0.0
+              : math.max(progress, _lockedBufferedFraction(value, duration));
+          return IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.34),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0x1FFFFFFF)),
+              ),
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 40,
+                      child: Text(
+                        _playerTime(current),
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(3),
+                        child: SizedBox(
+                          height: 4,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              const ColoredBox(color: Color(0x33FFFFFF)),
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: FractionallySizedBox(
+                                  widthFactor: buffered,
+                                  heightFactor: 1,
+                                  child: const ColoredBox(
+                                      color: Color(0x80FFFFFF)),
+                                ),
+                              ),
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: FractionallySizedBox(
+                                  widthFactor: progress,
+                                  heightFactor: 1,
+                                  child: const DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      gradient: AppColors.primaryGradient,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    SizedBox(
+                      width: 40,
+                      child: Text(
+                        _playerTime(duration),
+                        textAlign: TextAlign.right,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      );
+
+  double _lockedBufferedFraction(
+    VideoPlayerValue? value,
+    Duration duration,
+  ) {
+    if (value == null || duration.inMilliseconds <= 0) return 0;
+    if (value.buffered.isEmpty) return 0;
+    var end = value.buffered.last.end;
+    for (final range in value.buffered) {
+      if (range.start <= value.position && range.end >= value.position) {
+        end = range.end;
+        break;
+      }
+    }
+    return (end.inMilliseconds / duration.inMilliseconds)
+        .clamp(0.0, 1.0)
+        .toDouble();
   }
 }
 
