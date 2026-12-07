@@ -9,6 +9,7 @@ import UIKit
   private var pendingBackgroundCompletion: (() -> Void)?
   private var secureSessionChannel: FlutterMethodChannel?
   private var storageChannel: FlutterMethodChannel?
+  private var mobileUpdaterChannel: FlutterMethodChannel?
 
   override func application(
     _ application: UIApplication,
@@ -60,6 +61,55 @@ import UIKit
       case "freeBytes":
         let path = (call.arguments as? [String: Any])?["path"] as? String ?? ""
         result(Self.freeBytes(path))
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    mobileUpdaterChannel = FlutterMethodChannel(
+      name: "bear_tv/mobile_updater",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    mobileUpdaterChannel?.setMethodCallHandler { call, result in
+      switch call.method {
+      case "getAppInfo":
+        let info = Bundle.main.infoDictionary ?? [:]
+        let versionName = info["CFBundleShortVersionString"] as? String ?? ""
+        let versionCode = Int(info["CFBundleVersion"] as? String ?? "") ?? 0
+        result([
+          "versionName": versionName,
+          "versionCode": versionCode,
+          "supportedAbis": [],
+        ])
+      case "openReleasePage":
+        let rawUrl =
+          (call.arguments as? [String: Any])?["url"] as? String ?? ""
+        guard
+          let url = URL(string: rawUrl),
+          let scheme = url.scheme?.lowercased(),
+          scheme == "https" || scheme == "http"
+        else {
+          result(
+            FlutterError(
+              code: "bad_url",
+              message: "无效的更新地址",
+              details: nil
+            )
+          )
+          return
+        }
+        UIApplication.shared.open(url, options: [:]) { opened in
+          if opened {
+            result(nil)
+          } else {
+            result(
+              FlutterError(
+                code: "open_failed",
+                message: "无法打开更新地址",
+                details: nil
+              )
+            )
+          }
+        }
       default:
         result(FlutterMethodNotImplemented)
       }

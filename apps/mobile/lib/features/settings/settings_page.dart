@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:bear_tv_core/bear_tv_core.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/mobile_app_controller.dart';
 import '../../core/mobile_scope.dart';
 import '../../core/theme.dart';
+import '../../core/update_controller.dart';
 import '../../data/settings_store.dart';
 import '../../widgets/secret_text_field.dart';
 
@@ -212,6 +215,11 @@ class _SettingsPageState extends State<SettingsPage> {
                     ),
                   ],
                 ),
+              ),
+              const SizedBox(height: 14),
+              const _Section(
+                title: '版本更新',
+                child: _MobileUpdaterSection(),
               ),
               const SizedBox(height: 14),
               const _Section(
@@ -442,6 +450,186 @@ class _SettingsPageState extends State<SettingsPage> {
       ..add(result);
     await app.settings.setDanmakuSources(sources);
     if (mounted) setState(() {});
+  }
+}
+
+class _MobileUpdaterSection extends StatefulWidget {
+  const _MobileUpdaterSection();
+
+  @override
+  State<_MobileUpdaterSection> createState() => _MobileUpdaterSectionState();
+}
+
+class _MobileUpdaterSectionState extends State<_MobileUpdaterSection> {
+  late final MobileUpdateController _controller = MobileUpdateController();
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_changed);
+    unawaited(_controller.check());
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _controller.removeListener(_changed);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  static String _size(int bytes) =>
+      '${(bytes / 1024 / 1024).toStringAsFixed(1)} MB';
+
+  @override
+  Widget build(BuildContext context) {
+    final info = _controller.appInfo;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          info == null
+              ? '当前版本：读取中…'
+              : '当前版本：v${info.versionName} · Build ${info.versionCode}',
+          style: const TextStyle(fontWeight: FontWeight.w700),
+        ),
+        if (info != null && info.supportedAbis.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text(
+            '设备架构：${info.supportedAbis.join(' / ')}',
+            style: const TextStyle(color: AppColors.textDim, fontSize: 13),
+          ),
+        ],
+        const SizedBox(height: 12),
+        ..._status(context),
+      ],
+    );
+  }
+
+  List<Widget> _status(BuildContext context) {
+    final state = _controller.state;
+    final release = _controller.release;
+    if (state == UpdateState.checking) {
+      return const [
+        LinearProgressIndicator(),
+        SizedBox(height: 8),
+        Text('正在检查更新…'),
+      ];
+    }
+    if (state == UpdateState.upToDate) {
+      return [
+        const Text('已是最新版本'),
+        const SizedBox(height: 10),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: OutlinedButton(
+            onPressed: _controller.check,
+            child: const Text('重新检查'),
+          ),
+        ),
+      ];
+    }
+    if (state == UpdateState.failed) {
+      return [
+        Text(
+          _controller.error ?? '操作失败，请重试',
+          style: const TextStyle(color: Color(0xFFFF8A80)),
+        ),
+        const SizedBox(height: 10),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: OutlinedButton(
+            onPressed: _controller.retry,
+            child: const Text('重试'),
+          ),
+        ),
+      ];
+    }
+    if (state == UpdateState.available && release != null) {
+      final abi = _controller.abi;
+      return [
+        Text('发现新版本 v${release.baseVersion}'),
+        if (!_controller.androidInstallSupported) ...[
+          const SizedBox(height: 4),
+          const Text(
+            'iOS 版本需要通过发布页更新，应用内不会下载或安装 APK。',
+            style: TextStyle(color: AppColors.textDim, fontSize: 13),
+          ),
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: FilledButton.icon(
+              onPressed: _controller.openReleasePage,
+              icon: const Icon(Icons.open_in_new_rounded),
+              label: const Text('前往下载最新版本'),
+            ),
+          ),
+        ] else if (abi == null) ...[
+          const SizedBox(height: 4),
+          const Text(
+            '该版本没有提供此设备架构可用的安装包。',
+            style: TextStyle(color: AppColors.textDim, fontSize: 13),
+          ),
+        ] else ...[
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: FilledButton.icon(
+              onPressed: _controller.download,
+              icon: const Icon(Icons.download_rounded),
+              label: Text('下载更新（$abi）'),
+            ),
+          ),
+        ],
+      ];
+    }
+    if (state == UpdateState.downloading) {
+      return [
+        LinearProgressIndicator(
+          value: _controller.progress > 0 ? _controller.progress : null,
+        ),
+        const SizedBox(height: 8),
+        Text(
+          _controller.progress <= 0
+              ? '正在连接…'
+              : '下载中 ${(_controller.progress * 100).round()}%',
+        ),
+      ];
+    }
+    if (state == UpdateState.downloaded) {
+      return [
+        Text('更新包已下载（${_size(_controller.apkSize)}）'),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 10,
+          runSpacing: 8,
+          children: [
+            FilledButton(
+              onPressed: _controller.install,
+              child: const Text('安装更新'),
+            ),
+            OutlinedButton(
+              onPressed: _controller.download,
+              child: const Text('重新下载'),
+            ),
+          ],
+        ),
+      ];
+    }
+    return [
+      const Text('检查是否有新版本可用。'),
+      const SizedBox(height: 10),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: FilledButton(
+          onPressed: _controller.check,
+          child: const Text('检查更新'),
+        ),
+      ),
+    ];
   }
 }
 
