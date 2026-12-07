@@ -487,15 +487,18 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
                 controlsVisible: controlsVisible,
                 lockUiVisible: _lockUiVisible,
               ))
-            Positioned(
-              left: fullscreen ? 18 : 10,
-              top: 0,
-              bottom: 0,
-              width: 48,
-              child: Center(
-                child: _PlayerLockButton(
-                  locked: _isLocked,
-                  onPressed: () => _setLocked(!_isLocked),
+            Positioned.fill(
+              child: SafeArea(
+                minimum: EdgeInsets.only(
+                  left: fullscreen ? 12 : 8,
+                  right: fullscreen ? 12 : 8,
+                ),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: _PlayerLockButton(
+                    locked: _isLocked,
+                    onPressed: () => _setLocked(!_isLocked),
+                  ),
                 ),
               ),
             ),

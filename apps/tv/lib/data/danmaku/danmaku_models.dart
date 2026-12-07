@@ -64,10 +64,8 @@ class DanmakuHost {
   }
 }
 
-/// Host injected at build time through `DANMAKU_BASE_URL` / `DANMAKU_TOKEN`
-/// (see [Env]). When non-empty it overwrites the saved host list on startup
-/// (see [SettingsStore.init]); a build without the defines leaves the user's
-/// own hosts untouched.
+/// Host injected at build time through `DANMAKU_BASE_URL` / `DANMAKU_TOKEN`.
+/// It seeds the list only when the user has never saved one.
 DanmakuHost defaultDanmakuHost() {
   final name = Env.danmakuName.trim();
   return DanmakuHost(

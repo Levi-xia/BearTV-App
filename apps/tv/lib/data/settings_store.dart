@@ -160,40 +160,23 @@ class SettingsStore {
   Future<void> setSoftwareVideoDecoding(bool value) =>
       _store.setString(kSoftwareVideoDecoding, value ? 'true' : 'false');
 
-  /// Load the backing store, then apply the build-time config: a non-empty
-  /// `CMS_SITES_JSON` / `IPTV_PLAYLIST_URL` / `DANMAKU_BASE_URL`+`DANMAKU_TOKEN`
-  /// overwrites the saved sources/hosts, so changing `secrets.json` and
-  /// rebuilding is visible in Settings. An empty define leaves the user's saved
-  /// config untouched.
-  ///
-  /// The TMDB key/proxy are different: they are seeded **only when the store
-  /// has never held them**, then they are durable like any manually entered
-  /// value. Without this a secrets build merely fell back to the define on
-  /// every read, so updating to a build compiled without secrets made the key
-  /// and proxy look like they had been wiped while everything else survived.
+  /// Load the backing store and seed build-time defaults only for keys that
+  /// have never been written. Existing values, including explicit empty
+  /// strings/lists, always belong to the user and survive restarts and app
+  /// upgrades. Config Import remains the explicit way to replace sections.
   Future<void> init() async {
     await _store.init();
-    final accountApiUrl = _defaultAccountApiUrl;
-    if (accountApiUrl.isNotEmpty &&
-        _store.getString(_kAccountApiUrl) != accountApiUrl) {
-      await setAccountApiUrl(accountApiUrl);
-    }
+    await _seedAccountDefault();
     await _seedTmdbDefaults();
-    final cms = _defaultCmsSites();
-    if (cms.isNotEmpty) {
-      await setCmsSites(cms);
-      await setSelectedSourceIds(_defaultSelectedIds(cms));
-    }
-    final iptv = _defaultIptvSources();
-    if (iptv.isNotEmpty) {
-      await setIptvSources(iptv);
-      await setIptvSelectedSourceId(iptv.first.id);
-    }
-    final hosts = _defaultDanmakuHosts();
-    if (hosts.isNotEmpty) {
-      await setDanmakuHosts(hosts);
-      await setDanmakuDefaultHostId(hosts.first.id);
-    }
+    await _seedCmsDefaults();
+    await _seedIptvDefaults();
+    await _seedDanmakuDefaults();
+  }
+
+  Future<void> _seedAccountDefault() async {
+    if (_store.getString(_kAccountApiUrl) != null) return;
+    final accountApiUrl = _defaultAccountApiUrl;
+    if (accountApiUrl.isNotEmpty) await setAccountApiUrl(accountApiUrl);
   }
 
   /// Persist the build-time TMDB key/proxy on first sight. Only absent values
@@ -207,6 +190,38 @@ class SettingsStore {
     if (_store.getString(_kProxyBase) == null) {
       final base = _defaultProxyBase.trim();
       if (base.isNotEmpty) await _store.setString(_kProxyBase, base);
+    }
+  }
+
+  Future<void> _seedCmsDefaults() async {
+    if (_store.getString(_kCmsSites) != null || _legacyCmsSites().isNotEmpty) {
+      return;
+    }
+    final cms = _defaultCmsSites();
+    if (cms.isEmpty) return;
+    await setCmsSites(cms);
+    if (_store.getString(_kSelectedIds) == null) {
+      await setSelectedSourceIds(_defaultSelectedIds(cms));
+    }
+  }
+
+  Future<void> _seedIptvDefaults() async {
+    if (_store.getString(_kIptvSources) != null) return;
+    final iptv = _defaultIptvSources();
+    if (iptv.isEmpty) return;
+    await setIptvSources(iptv);
+    if (_store.getString(_kIptvSelectedSourceId) == null) {
+      await setIptvSelectedSourceId(iptv.first.id);
+    }
+  }
+
+  Future<void> _seedDanmakuDefaults() async {
+    if (_store.getString(_kDanmakuHosts) != null) return;
+    final hosts = _defaultDanmakuHosts();
+    if (hosts.isEmpty) return;
+    await setDanmakuHosts(hosts);
+    if (_store.getString(_kDanmakuDefaultHostId) == null) {
+      await setDanmakuDefaultHostId(hosts.first.id);
     }
   }
 
@@ -264,10 +279,10 @@ class SettingsStore {
       _store.setString(_kProxyEnabled, v ? 'true' : 'false');
 
   /// Reverse-proxy origin (e.g. `https://your-proxy.example.com`). Falls back
-  /// to [defaultProxyBase] when unset or cleared.
+  /// to [defaultProxyBase] only when the value has never been stored.
   String get proxyBase {
     final v = _store.getString(_kProxyBase)?.trim();
-    return (v == null || v.isEmpty) ? _defaultProxyBase : v;
+    return v ?? _defaultProxyBase;
   }
 
   Future<void> setProxyBase(String base) =>
@@ -391,9 +406,8 @@ class SettingsStore {
   Future<void> setDanmakuOffsets(Map<String, double> offsets) =>
       _store.setString(_kDanmakuOffsets, jsonEncode(offsets));
 
-  /// Configured danmaku hosts. A non-empty build-time `DANMAKU_BASE_URL` +
-  /// `DANMAKU_TOKEN` replaces the saved list in [init]; when the build injects
-  /// nothing, the saved list is used as-is (empty on first run).
+  /// Configured danmaku hosts. Build-time values seed the list only when no
+  /// list has ever been saved.
   List<DanmakuHost> get danmakuHosts {
     final raw = _store.getString(_kDanmakuHosts);
     if (raw == null) return _defaultDanmakuHosts();
@@ -434,9 +448,8 @@ class SettingsStore {
 
   // --- IPTV (直播) source configuration -------------------------------------
 
-  /// Configured IPTV playlist sources. A non-empty build-time
-  /// `IPTV_PLAYLIST_URL` replaces the saved list in [init]; when the build
-  /// injects nothing, the saved list is used as-is (empty on first run).
+  /// Configured IPTV playlist sources. An injected playlist seeds the list only
+  /// when no list has ever been saved.
   List<IptvSource> get iptvSources {
     final raw = _store.getString(_kIptvSources);
     if (raw == null) return _defaultIptvSources();

@@ -120,38 +120,42 @@ class MobileSettingsStore {
     }
     await _seedOnce(_kApiKey, buildConfig.tmdbApiKey.trim());
     await _seedOnce(_kProxyBase, buildConfig.tmdbProxyBase.trim());
-    final accountApiUrl = buildConfig.accountApiUrl.trim();
-    if (accountApiUrl.isNotEmpty &&
-        accountApiUrl != (_p.getString(_kAccountApiUrl)?.trim() ?? '')) {
-      await setAccountApiUrl(accountApiUrl);
-    }
+    await _seedOnce(_kAccountApiUrl, buildConfig.accountApiUrl.trim());
 
     final buildCms = buildConfig.cmsSitesJson.trim();
-    if (buildCms.isNotEmpty) {
+    if (buildCms.isNotEmpty && !_p.containsKey(_kCmsSites)) {
       try {
         final decoded = jsonDecode(buildCms);
         if (decoded is List) {
           final sites = _parseSites(decoded);
-          await setCmsSites(sites);
-          final rawSelected = buildConfig.defaultSelectedIdsJson.trim();
-          List<String> selected = const [];
-          if (rawSelected.isNotEmpty) {
-            final decodedSelected = jsonDecode(rawSelected);
-            if (decodedSelected is List) {
-              selected = decodedSelected.map((e) => '$e').toList();
-            }
-          }
-          final valid = {for (final site in sites) site.id};
-          final requested = selected.where(valid.contains).toList();
-          await setSelectedSourceIds(
-            requested.isEmpty ? [for (final site in sites) site.id] : requested,
+          await _p.setString(
+            _kCmsSites,
+            jsonEncode([for (final site in sites) site.toJson()]),
           );
+          if (!_p.containsKey(_kSelectedIds)) {
+            final rawSelected = buildConfig.defaultSelectedIdsJson.trim();
+            List<String> selected = const [];
+            if (rawSelected.isNotEmpty) {
+              final decodedSelected = jsonDecode(rawSelected);
+              if (decodedSelected is List) {
+                selected = decodedSelected.map((e) => '$e').toList();
+              }
+            }
+            final valid = {for (final site in sites) site.id};
+            final requested = selected.where(valid.contains).toList();
+            await setSelectedSourceIds(
+              requested.isEmpty
+                  ? [for (final site in sites) site.id]
+                  : requested,
+            );
+          }
         }
       } on FormatException {
         // Invalid embedded seed leaves the user's saved sources untouched.
       }
     }
-    if (buildConfig.danmakuBaseUrl.trim().isNotEmpty &&
+    if (!_p.containsKey(_kDanmakuSources) &&
+        buildConfig.danmakuBaseUrl.trim().isNotEmpty &&
         buildConfig.danmakuToken.trim().isNotEmpty) {
       await setDanmakuSources([
         DanmakuSource(

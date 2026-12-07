@@ -99,7 +99,7 @@ void main() {
     },
   );
 
-  test('build sources overwrite saved sections like TV', () async {
+  test('build defaults seed once and never overwrite user changes', () async {
     SharedPreferences.setMockInitialValues({});
     const cmsJson =
         '[{"id":"seed","name":"Seed","api":"https://seed.example/api"}]';
@@ -151,17 +151,14 @@ void main() {
 
     expect(restarted.tmdbApiKey, 'manual-key');
     expect(restarted.proxyBase, 'https://manual-proxy.example');
-    expect(restarted.accountApiUrl, 'https://new-api.example');
-    expect(restarted.cmsSites.single.id, 'new');
-    expect(restarted.selectedSourceIds, ['new']);
-    expect(
-      restarted.danmakuSources.single.baseUrl,
-      'https://new-danmaku.example',
-    );
+    expect(restarted.accountApiUrl, 'https://manual-api.example');
+    expect(restarted.cmsSites.single.id, 'manual');
+    expect(restarted.selectedSourceIds, ['manual']);
+    expect(restarted.danmakuSources.single.id, 'manual');
   });
 
   test(
-    'an empty saved danmaku list is replaced by the build source like TV',
+    'an explicitly deleted danmaku list stays empty after restart',
     () async {
       SharedPreferences.setMockInitialValues({});
       const build = MobileBuildConfig(
@@ -174,16 +171,11 @@ void main() {
 
       final restarted = MobileSettingsStore(buildConfig: build);
       await restarted.init();
-      expect(restarted.danmakuSources, hasLength(1));
-      expect(
-        restarted.danmakuSources.single.baseUrl,
-        'https://seed-danmaku.example',
-      );
+      expect(restarted.danmakuSources, isEmpty);
     },
   );
 
-  test('build CMS and account replace cleared values, TMDB stays cleared',
-      () async {
+  test('explicitly cleared scalar and CMS settings stay cleared', () async {
     SharedPreferences.setMockInitialValues({});
     const build = MobileBuildConfig(
       tmdbApiKey: 'seed-key',
@@ -201,9 +193,9 @@ void main() {
     final restarted = MobileSettingsStore(buildConfig: build);
     await restarted.init();
     expect(restarted.tmdbApiKey, isEmpty);
-    expect(restarted.accountApiUrl, 'https://seed-api.example');
-    expect(restarted.cmsSites.single.id, 'seed');
-    expect(restarted.selectedSourceIds, ['seed']);
+    expect(restarted.accountApiUrl, isEmpty);
+    expect(restarted.cmsSites, isEmpty);
+    expect(restarted.selectedSourceIds, isEmpty);
   });
 
   test('uses full-opacity top-quarter danmaku defaults', () async {

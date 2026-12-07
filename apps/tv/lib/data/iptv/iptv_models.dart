@@ -54,10 +54,8 @@ class IptvSource {
       );
 }
 
-/// Source injected at build time through `IPTV_PLAYLIST_URL` (see [Env]). When
-/// non-empty it overwrites the saved source list on startup (see
-/// [SettingsStore.init]); a build without the define leaves the user's own
-/// sources untouched. The upstream list itself is not committed.
+/// Source injected at build time through `IPTV_PLAYLIST_URL`. It seeds the list
+/// only when the user has never saved one.
 List<IptvSource> defaultIptvSources() {
   final url = Env.iptvPlaylistUrl.trim();
   if (url.isEmpty) return const [];

@@ -8,16 +8,15 @@ import 'package:bear_tv/data/kv_store.dart';
 import 'package:bear_tv/data/settings_store.dart';
 import 'package:bear_tv/data/vod/cms_models.dart';
 
-/// Build-time defines and in-app config are one set: a non-empty injected
-/// value overwrites the saved config on startup, an empty one leaves it alone.
+/// Build-time defines only seed values that have never been saved. User changes,
+/// including explicit empty values, survive restarts and later app upgrades.
 void main() {
   const comA = CmsSite(id: 'a', name: '源A', api: 'https://a.example/api');
   const comB = CmsSite(id: 'b', name: '源B', api: 'https://b.example/api');
   const mineCms = CmsSite(id: 'mine', name: '我的源', api: 'http://mine/api');
 
-  test('non-empty build account URL overwrites an explicitly empty saved URL',
-      () async {
-    final store = MemoryKeyValueStore({'accountApiUrl': ''});
+  test('first init seeds the build account URL', () async {
+    final store = MemoryKeyValueStore();
     final settings = SettingsStore(
       store: store,
       seededAccountApiUrl: 'https://api.example/',
@@ -27,6 +26,17 @@ void main() {
     expect(store.getString('accountApiUrl'), 'https://api.example/');
   });
 
+  test('build account URL preserves an explicitly empty saved URL', () async {
+    final store = MemoryKeyValueStore({'accountApiUrl': ''});
+    final settings = SettingsStore(
+      store: store,
+      seededAccountApiUrl: 'https://api.example/',
+    );
+    await settings.init();
+    expect(settings.accountApiUrl, isEmpty);
+    expect(store.getString('accountApiUrl'), '');
+  });
+
   test('empty build account URL preserves the manually saved value', () async {
     final store = MemoryKeyValueStore({'accountApiUrl': ''});
     final settings = SettingsStore(store: store, seededAccountApiUrl: '');
@@ -34,6 +44,23 @@ void main() {
     expect(settings.accountApiUrl, isEmpty);
     await settings.setAccountApiUrl('https://manual.example');
     expect(settings.accountApiUrl, 'https://manual.example');
+  });
+
+  test('manual account URL survives restart with a built-in default', () async {
+    final store = MemoryKeyValueStore();
+    final first = SettingsStore(
+      store: store,
+      seededAccountApiUrl: 'https://seed.example',
+    );
+    await first.init();
+    await first.setAccountApiUrl('https://manual.example');
+
+    final restarted = SettingsStore(
+      store: store,
+      seededAccountApiUrl: 'https://new-seed.example',
+    );
+    await restarted.init();
+    expect(restarted.accountApiUrl, 'https://manual.example');
   });
 
   SettingsStore cmsStore({
@@ -59,15 +86,25 @@ void main() {
       expect(s.selectedSourceIds, ['b']);
     });
 
-    test('a non-empty build value overwrites the saved list on init', () async {
+    test('a built-in list does not overwrite the saved list on init', () async {
       final s = cmsStore(seed: [comA, comB], selected: ['b']);
       await s.setCmsSites([mineCms]);
       await s.setSelectedSourceIds(['mine']);
 
       await s.init();
 
-      expect(s.cmsSites.map((v) => v.id), ['a', 'b']);
-      expect(s.selectedSourceIds, ['b']);
+      expect(s.cmsSites.map((v) => v.id), ['mine']);
+      expect(s.selectedSourceIds, ['mine']);
+    });
+
+    test('first init persists the built-in list', () async {
+      final store = MemoryKeyValueStore();
+      final s = cmsStore(store: store, seed: [comA, comB], selected: ['b']);
+
+      await s.init();
+
+      expect(store.getString('cmsSites'), isNotNull);
+      expect(store.getString('selectedSourceIds'), '["b"]');
     });
 
     test('an empty build value keeps the saved list on init', () async {
@@ -141,15 +178,27 @@ void main() {
           ['http://seed.m3u']);
     });
 
-    test('a non-empty build value overwrites the saved list on init', () async {
+    test('first init persists the built-in IPTV source', () async {
+      final store = MemoryKeyValueStore();
+      final s = SettingsStore(
+        store: store,
+        seededIptvSources: () => [seedIptv],
+      );
+      await s.init();
+      expect(store.getString('iptvSources'), isNotNull);
+      expect(store.getString('iptvSelectedSourceId'), 'iptv_default_zn');
+    });
+
+    test('a built-in source does not overwrite the saved list on init',
+        () async {
       final s = iptvStore(seed: [seedIptv]);
       await s.setIptvSources([mineIptv]);
       await s.setIptvSelectedSourceId('mine');
 
       await s.init();
 
-      expect(s.iptvSources.map((v) => v.url), ['http://seed.m3u']);
-      expect(s.iptvSelectedSourceId, 'iptv_default_zn');
+      expect(s.iptvSources.map((v) => v.url), ['http://mine.m3u']);
+      expect(s.iptvSelectedSourceId, 'mine');
     });
 
     test('an empty build value keeps the saved list on init', () async {
@@ -179,15 +228,26 @@ void main() {
           ['http://seed']);
     });
 
-    test('a non-empty build value overwrites the saved list on init', () async {
+    test('first init persists the built-in danmaku host', () async {
+      final store = MemoryKeyValueStore();
+      final s = SettingsStore(
+        store: store,
+        seededDanmakuHosts: () => [seedHost],
+      );
+      await s.init();
+      expect(store.getString('danmakuHosts'), isNotNull);
+      expect(store.getString('danmakuDefaultHostId'), 'danmaku_default');
+    });
+
+    test('a built-in host does not overwrite the saved list on init', () async {
       final s = danmakuStore(seed: [seedHost]);
       await s.setDanmakuHosts([mineHost]);
       await s.setDanmakuDefaultHostId('mine');
 
       await s.init();
 
-      expect(s.danmakuHosts.map((h) => h.baseUrl), ['http://seed']);
-      expect(s.danmakuDefaultHostId, 'danmaku_default');
+      expect(s.danmakuHosts.map((h) => h.baseUrl), ['http://mine']);
+      expect(s.danmakuDefaultHostId, 'mine');
     });
 
     test('an empty build value keeps the saved list on init', () async {
@@ -281,6 +341,24 @@ void main() {
       await restarted.init();
 
       expect(restarted.tmdbApiKey, '');
+    });
+
+    test('an explicitly cleared proxy stays cleared across restarts', () async {
+      final store = MemoryKeyValueStore();
+      final first = SettingsStore(
+        store: store,
+        seededProxyBase: 'https://proxy.seed',
+      );
+      await first.init();
+      await first.setProxyBase('');
+
+      final restarted = SettingsStore(
+        store: store,
+        seededProxyBase: 'https://proxy.seed',
+      );
+      await restarted.init();
+
+      expect(restarted.proxyBase, '');
     });
 
     test('seedDefaultKey=false keeps the build-time key out of the store',

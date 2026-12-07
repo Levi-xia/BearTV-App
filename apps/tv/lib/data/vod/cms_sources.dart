@@ -27,10 +27,8 @@ class CmsSourceConfigException implements Exception {
   String toString() => message;
 }
 
-/// Build-time injected CMS sources (`CMS_SITES_JSON`), parsed once. An empty
-/// define yields no sources. From [SettingsStore.init] a non-empty value
-/// overwrites the saved source list, so changing `secrets.json` and rebuilding
-/// is visible in Settings — exactly like IPTV and danmaku.
+/// Build-time injected CMS sources (`CMS_SITES_JSON`), parsed once. A
+/// non-empty value seeds the list only when the user has never saved one.
 List<CmsSite> buildTimeCmsSites() =>
     _buildTimeCmsSites ??= parseCmsSiteList(Env.cmsSitesJson);
 
