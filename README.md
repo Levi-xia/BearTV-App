@@ -4,6 +4,18 @@
 两端共享 TMDB、CMS 资源解析、播放记录和账号同步能力，分别针对遥控器与触屏
 设计交互。
 
+## BearTV 生态
+
+| 项目 | 定位 |
+| --- | --- |
+| [BearTv-App](https://github.com/Levi-xia/BearTV-App) | 当前仓库。Android TV、Android 手机/平板和 iOS/iPadOS 客户端，共享 CMS、播放器与账号能力 |
+| [BearTv-Web](https://github.com/Levi-xia/BearTv-Web) | 浏览器端，提供搜索、播放、弹幕、播放记录和一起看；目前处于开源准备阶段 |
+| [BearTv-Server](https://github.com/Levi-xia/BearTV-Server) | 统一后端，提供 7 天登录会话、云端播放记录和一起看房间 |
+
+App 与 Web 是相互独立的客户端，都可以连接同一套 BearTv-Server。三端通过统一的
+CMS `sourceId` 和播放记录数据结构协作；云端的账号、历史记录和房间状态由 Server
+保存，客户端本地播放记录与服务端记录相互隔离。
+
 > 本项目不内置、不存储、不分发影视内容或播放源。目录数据来自 TMDB，播放地址
 > 由用户在应用内配置的第三方 CMS 接口运行时解析。请遵守当地法律法规并尊重
 > 版权。
@@ -338,6 +350,15 @@ apps/
   `AVPlayer`，当前默认播放器插件不开放该实例，因此 iOS 小窗播放暂未启用。
 - Web 工程仅用于 UI 预览，不作为正式播放或下载平台。
 - 当前 Releases 只包含 Android APK。
+
+## 许可证
+
+本项目源码公开，采用 [PolyForm Noncommercial License 1.0.0](LICENSE)。
+
+- 允许个人学习、研究、测试和其他非商业用途。
+- 允许查看源码、修改源码及分发包含修改的副本。
+- 禁止未经书面授权的商业使用。
+- 由于限制商业用途，该许可证不属于 OSI 定义的开源许可证。
 
 ## 声明
 
