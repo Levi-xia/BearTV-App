@@ -1,5 +1,7 @@
+import ActivityKit
 import AVFoundation
 import Flutter
+import MediaPlayer
 import Network
 import Security
 import UIKit
@@ -14,11 +16,20 @@ import UIKit
   private var networkChannel: FlutterMethodChannel?
   private var networkEvents: FlutterEventChannel?
   private var networkMonitorPlugin: NetworkMonitorPlugin?
+  private var playbackChannel: FlutterMethodChannel?
+  private var playbackTitle = "熊熊TV"
+  private var playbackSubtitle = ""
+  private var playbackPositionMs: Int64 = 0
+  private var playbackDurationMs: Int64 = 0
+  private var playbackIsPlaying = false
 
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    let audioSession = AVAudioSession.sharedInstance()
+    try? audioSession.setCategory(.playback, mode: .moviePlayback, options: [])
+    configureRemoteCommands()
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
@@ -137,6 +148,42 @@ import UIKit
       binaryMessenger: engineBridge.applicationRegistrar.messenger()
     )
     networkEvents?.setStreamHandler(monitorPlugin)
+    playbackChannel = FlutterMethodChannel(
+      name: "bear_tv/playback",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    playbackChannel?.setMethodCallHandler { [weak self] call, result in
+      guard let self else {
+        result(FlutterError(code: "deallocated", message: nil, details: nil))
+        return
+      }
+      let arguments = call.arguments as? [String: Any] ?? [:]
+      switch call.method {
+      case "prepare":
+        playbackTitle = arguments["title"] as? String ?? "熊熊TV"
+        playbackSubtitle = arguments["subtitle"] as? String ?? ""
+        updateNowPlayingInfo()
+        result(true)
+      case "updateSession":
+        playbackSubtitle =
+          arguments["subtitle"] as? String ?? playbackSubtitle
+        playbackIsPlaying = arguments["isPlaying"] as? Bool ?? false
+        playbackPositionMs =
+          (arguments["positionMs"] as? NSNumber)?.int64Value ?? 0
+        playbackDurationMs =
+          (arguments["durationMs"] as? NSNumber)?.int64Value ?? 0
+        updateNowPlayingInfo()
+        result(nil)
+      case "enterPictureInPicture":
+        result(false)
+      case "stop":
+        playbackIsPlaying = false
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
     downloadsPlugin = plugin
     BackgroundDownloadPlugin.shared = plugin
     plugin.backgroundCompletion = pendingBackgroundCompletion
@@ -161,6 +208,58 @@ import UIKit
     } catch {
       return nil
     }
+  }
+
+  private func configureRemoteCommands() {
+    let center = MPRemoteCommandCenter.shared()
+    center.playCommand.isEnabled = true
+    center.pauseCommand.isEnabled = true
+    center.togglePlayPauseCommand.isEnabled = true
+    center.nextTrackCommand.isEnabled = true
+    center.previousTrackCommand.isEnabled = true
+
+    center.playCommand.addTarget { [weak self] _ in
+      self?.playbackChannel?.invokeMethod("onTogglePlayback", arguments: nil)
+      return self == nil ? .commandFailed : .success
+    }
+    center.pauseCommand.addTarget { [weak self] _ in
+      self?.playbackChannel?.invokeMethod("onTogglePlayback", arguments: nil)
+      return self == nil ? .commandFailed : .success
+    }
+    center.togglePlayPauseCommand.addTarget { [weak self] _ in
+      self?.playbackChannel?.invokeMethod("onTogglePlayback", arguments: nil)
+      return self == nil ? .commandFailed : .success
+    }
+    center.nextTrackCommand.addTarget { [weak self] _ in
+      self?.playbackChannel?.invokeMethod("onNextEpisode", arguments: nil)
+      return self == nil ? .commandFailed : .success
+    }
+    center.previousTrackCommand.addTarget { [weak self] _ in
+      self?.playbackChannel?.invokeMethod("onPreviousEpisode", arguments: nil)
+      return self == nil ? .commandFailed : .success
+    }
+    UIApplication.shared.beginReceivingRemoteControlEvents()
+  }
+
+  private func updateNowPlayingInfo() {
+    guard playbackIsPlaying || playbackPositionMs > 0 else {
+      MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+      return
+    }
+    var info: [String: Any] = [
+      MPMediaItemPropertyTitle: playbackTitle,
+      MPMediaItemPropertyArtist:
+        playbackSubtitle.isEmpty ? "熊熊TV" : playbackSubtitle,
+      MPNowPlayingInfoPropertyElapsedPlaybackTime:
+        Double(playbackPositionMs) / 1000,
+      MPNowPlayingInfoPropertyPlaybackRate: playbackIsPlaying ? 1.0 : 0.0,
+      MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
+    ]
+    if playbackDurationMs > 0 {
+      info[MPMediaItemPropertyPlaybackDuration] =
+        Double(playbackDurationMs) / 1000
+    }
+    MPNowPlayingInfoCenter.default().nowPlayingInfo = info
   }
 
   override func application(
@@ -221,6 +320,159 @@ private final class NetworkMonitorPlugin: NSObject, FlutterStreamHandler {
   }
 }
 
+@available(iOS 16.2, *)
+@MainActor
+private final class DownloadLiveActivityTracker {
+  static let shared = DownloadLiveActivityTracker()
+
+  private struct Entry {
+    var title: String
+    var received: Int64
+    var total: Int64
+    var progress: Double
+    var paused: Bool
+  }
+
+  private var activity: Activity<BearTvDownloadAttributes>?
+  private var entries: [String: Entry] = [:]
+  private var lastUpdate = Date.distantPast
+  private var waitingForWifi = false
+
+  private init() {
+    activity = Activity<BearTvDownloadAttributes>.activities.first
+  }
+
+  func start(id: String, title: String) {
+    if var entry = entries[id] {
+      entry.title = title
+      entry.paused = false
+      entries[id] = entry
+    } else {
+      entries[id] = Entry(
+        title: title,
+        received: 0,
+        total: 0,
+        progress: 0,
+        paused: false
+      )
+    }
+    ensureActivity()
+    scheduleUpdate(force: true)
+  }
+
+  func progress(id: String, received: Int64, total: Int64, fraction: Double? = nil) {
+    guard var entry = entries[id], !entry.paused else { return }
+    entry.received = max(0, received)
+    entry.total = max(0, total)
+    if let fraction, fraction > 0 {
+      entry.progress = min(1, max(0, fraction))
+    } else if total > 0 {
+      entry.progress = min(1, max(0, Double(received) / Double(total)))
+    }
+    entries[id] = entry
+    scheduleUpdate()
+  }
+
+  func finish(id: String) {
+    entries.removeValue(forKey: id)
+    scheduleUpdate(force: true, endWhenEmpty: true)
+  }
+
+  func pause(id: String) {
+    guard var entry = entries[id] else { return }
+    entry.paused = true
+    entries[id] = entry
+    scheduleUpdate(force: true, endWhenEmpty: true)
+  }
+
+  func setWaitingForWifi(_ waiting: Bool) {
+    waitingForWifi = waiting
+    if !entries.isEmpty {
+      scheduleUpdate(force: true)
+    }
+  }
+
+  private func ensureActivity() {
+    guard activity == nil, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+    let attributes = BearTvDownloadAttributes(startedAt: Date())
+    let state = makeState()
+    do {
+      activity = try Activity.request(
+        attributes: attributes,
+        content: ActivityContent(state: state, staleDate: Date().addingTimeInterval(60)),
+        pushType: nil
+      )
+    } catch {
+      print("[downloads] unable to start Live Activity: \(error)")
+    }
+  }
+
+  private func scheduleUpdate(force: Bool = false, endWhenEmpty: Bool = false) {
+    let now = Date()
+    if !force, now.timeIntervalSince(lastUpdate) < 1.5 {
+      return
+    }
+    lastUpdate = now
+    let state = makeState()
+    let currentActivity = activity
+    let shouldEnd =
+      endWhenEmpty &&
+      (entries.isEmpty ||
+        (!waitingForWifi && entries.values.allSatisfy(\.paused)))
+    Task {
+      if shouldEnd {
+        await currentActivity?.end(nil, dismissalPolicy: .immediate)
+        activity = nil
+      } else if let currentActivity {
+        await currentActivity.update(
+          ActivityContent(state: state, staleDate: Date().addingTimeInterval(60))
+        )
+      } else {
+        ensureActivity()
+      }
+    }
+  }
+
+  private func makeState() -> BearTvDownloadAttributes.ContentState {
+    let activeEntries = entries.values.filter { !$0.paused }
+    let waitingDisplay = waitingForWifi && !entries.isEmpty
+    let title: String
+    if activeEntries.count == 1, let only = activeEntries.first {
+      title = only.title
+    } else if activeEntries.isEmpty && waitingDisplay {
+      title = "\(entries.count) 个下载任务"
+    } else if activeEntries.isEmpty {
+      title = "熊熊TV下载"
+    } else {
+      title = "\(activeEntries.count) 个下载任务"
+    }
+    let progress =
+      activeEntries.isEmpty
+      ? 0
+      : activeEntries.reduce(0.0) { $0 + $1.progress } /
+        Double(activeEntries.count)
+    return BearTvDownloadAttributes.ContentState(
+      progress: progress,
+      activeCount: waitingDisplay ? entries.count : activeEntries.count,
+      completedCount: entries.count - activeEntries.count,
+      title: title,
+      detail:
+        waitingDisplay
+            ? "等待WIFI后继续 · \(Int((progress * 100).rounded()))%"
+        : activeEntries.isEmpty
+            ? "下载已结束"
+            : "正在下载 · \(Int((progress * 100).rounded()))%",
+      state:
+        waitingDisplay
+            ? "waitingForWifi"
+        : activeEntries.isEmpty
+            ? "finished"
+            : "downloading",
+      updatedAt: Date()
+    )
+  }
+}
+
 private enum KeychainSession {
   static let service = "com.levicy.bear.bearTvMobile"
   static let account = "bearer-session"
@@ -273,6 +525,7 @@ private final class BackgroundDownloadPlugin: NSObject, FlutterStreamHandler,
   private let methods: FlutterMethodChannel
   private let events: FlutterEventChannel
   private var sink: FlutterEventSink?
+  private var pausedActivityIds = Set<String>()
   var backgroundCompletion: (() -> Void)?
 
   private lazy var directSession: URLSession = {
@@ -330,6 +583,16 @@ private final class BackgroundDownloadPlugin: NSObject, FlutterStreamHandler,
 
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     let args = call.arguments as? [String: Any] ?? [:]
+    if call.method == "updateLiveActivity" {
+      if #available(iOS 16.2, *) {
+        let waiting = args["waiting"] as? Bool ?? false
+        Task { @MainActor in
+          DownloadLiveActivityTracker.shared.setWaitingForWifi(waiting)
+        }
+      }
+      result(nil)
+      return
+    }
     let id = args["id"] as? String ?? ""
     guard !id.isEmpty else {
       result(FlutterError(code: "bad_id", message: "missing task id", details: nil))
@@ -337,6 +600,7 @@ private final class BackgroundDownloadPlugin: NSObject, FlutterStreamHandler,
     }
     switch call.method {
     case "start":
+      pausedActivityIds.remove(id)
       if let pending = UserDefaults.standard.dictionary(
         forKey: "beartv.ios.pending.\(id)"
       ) {
@@ -347,14 +611,15 @@ private final class BackgroundDownloadPlugin: NSObject, FlutterStreamHandler,
         start(id: id, args: args, result: result)
       }
     case "pause":
+      pausedActivityIds.insert(id)
       allTasks { tasks in
-        tasks.first { $0.taskDescription == id }?.suspend()
+        tasks.first { self.taskId(of: $0) == id }?.suspend()
         self.emit(["id": id, "status": "paused"])
         result(nil)
       }
     case "resume":
       allTasks { tasks in
-        if let task = tasks.first(where: { $0.taskDescription == id }) {
+        if let task = tasks.first(where: { self.taskId(of: $0) == id }) {
           task.resume()
           result(nil)
         } else {
@@ -362,8 +627,9 @@ private final class BackgroundDownloadPlugin: NSObject, FlutterStreamHandler,
         }
       }
     case "remove":
+      pausedActivityIds.remove(id)
       allTasks { tasks in
-        for task in tasks where task.taskDescription == id {
+        for task in tasks where self.taskId(of: task) == id {
           task.cancel()
         }
         if let directory = args["directory"] as? String {
@@ -382,7 +648,13 @@ private final class BackgroundDownloadPlugin: NSObject, FlutterStreamHandler,
     result: @escaping FlutterResult
   ) {
     allTasks { tasks in
-      if let task = tasks.first(where: { $0.taskDescription?.contains("\"id\":\"\(id)\"") == true }) {
+      if let task = tasks.first(where: { self.taskId(of: $0) == id }) {
+        if #available(iOS 16.2, *) {
+          let title = args["title"] as? String ?? "熊熊TV"
+          Task { @MainActor in
+            DownloadLiveActivityTracker.shared.start(id: id, title: title)
+          }
+        }
         task.resume()
         result(true)
         return
@@ -459,6 +731,11 @@ private final class BackgroundDownloadPlugin: NSObject, FlutterStreamHandler,
     }
     task.taskDescription = description
     task.resume()
+      if #available(iOS 16.2, *) {
+      Task { @MainActor in
+        DownloadLiveActivityTracker.shared.start(id: id, title: title)
+      }
+    }
     result(true)
   }
 
@@ -492,6 +769,10 @@ private final class BackgroundDownloadPlugin: NSObject, FlutterStreamHandler,
     return value
   }
 
+  private func taskId(of task: URLSessionTask) -> String? {
+    decodeDescription(task)?["id"] as? String
+  }
+
   private func encodeDescription(_ value: [String: Any]) -> String? {
     guard let data = try? JSONSerialization.data(withJSONObject: value) else {
       return nil
@@ -500,6 +781,19 @@ private final class BackgroundDownloadPlugin: NSObject, FlutterStreamHandler,
   }
 
   private func emit(_ event: [String: Any]) {
+    if #available(iOS 16.2, *), let id = event["id"] as? String {
+      let status = event["status"] as? String ?? ""
+      if status == "completed" || status == "failed" {
+        pausedActivityIds.remove(id)
+        Task { @MainActor in
+          DownloadLiveActivityTracker.shared.finish(id: id)
+        }
+      } else if status == "paused" {
+        Task { @MainActor in
+          DownloadLiveActivityTracker.shared.pause(id: id)
+        }
+      }
+    }
     if let sink {
       sink(event)
       return
@@ -520,6 +814,19 @@ private final class BackgroundDownloadPlugin: NSObject, FlutterStreamHandler,
   ) {
     guard let id = decodeDescription(task)?["id"] as? String else {
       return
+    }
+    if #available(iOS 16.2, *), !pausedActivityIds.contains(id) {
+      Task { @MainActor in
+        DownloadLiveActivityTracker.shared.progress(
+          id: id,
+          received: received,
+          total: total,
+          fraction:
+            expectedMs > 0 && loadedMs > 0
+            ? Double(loadedMs) / Double(expectedMs)
+            : nil
+        )
+      }
     }
     emit([
       "id": id,

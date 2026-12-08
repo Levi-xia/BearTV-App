@@ -414,4 +414,31 @@ void main() {
     expect(controller.cellularPlaybackConfirmationPending, isFalse);
     expect(video.raw?.value.isPlaying, isTrue);
   });
+
+  test('background pause resumes audio without a modified player plugin',
+      () async {
+    final app = await _app(DownloadManager());
+    app.networkMonitor.setTypeForTesting(MobileNetworkType.wifi);
+    final video = _FakeMobileVideoController();
+    final controller = MobilePlaybackController(app: app, video: video);
+    addTearDown(app.dispose);
+    addTearDown(controller.dispose);
+    controller.item = _item;
+
+    await controller.playResource(const ResourceOption(
+      sourceId: 'demo',
+      sourceName: '示例源',
+      vodId: '42',
+      title: '测试剧',
+      episodeCount: 2,
+      available: true,
+      detail: _detail,
+    ));
+    await video.pause();
+    expect(video.raw?.value.isPlaying, isFalse);
+
+    await controller.handleAppPaused(resumePlayback: true);
+
+    expect(video.raw?.value.isPlaying, isTrue);
+  });
 }

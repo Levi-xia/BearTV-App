@@ -97,6 +97,12 @@ class IosBackgroundDownloadEngine implements DownloadEngine {
       if (started != true) {
         throw const DownloadException('iOS 拒绝创建后台下载任务');
       }
+      if (cancel.cancelled) {
+        // The user may pause while the native start call is still in flight.
+        // Retry the pause now that the URLSession task definitely exists.
+        await _methods.invokeMethod<void>('pause', {'id': task.id});
+        throw const DownloadCancelled();
+      }
       final result = await completer.future;
       if (cancel.cancelled) throw const DownloadCancelled();
       return result;
@@ -114,6 +120,11 @@ class IosBackgroundDownloadEngine implements DownloadEngine {
 
   Future<void> remove(String id) =>
       _methods.invokeMethod<void>('remove', {'id': id});
+
+  Future<void> updateLiveActivity({required bool waitingForWifi}) =>
+      _methods.invokeMethod<void>('updateLiveActivity', {
+        'waiting': waitingForWifi,
+      });
 
   @override
   void dispose() {}

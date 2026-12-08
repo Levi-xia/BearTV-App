@@ -1,5 +1,8 @@
 package com.levicy.bear.bear_tv_mobile
 
+import android.Manifest
+import android.app.PictureInPictureParams
+import android.app.RemoteAction
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
@@ -8,6 +11,9 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
+import android.content.res.Configuration
+import android.graphics.drawable.Icon
+import android.util.Rational
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -15,18 +21,25 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.security.MessageDigest
+import kotlin.math.roundToInt
 
 class MainActivity : FlutterActivity() {
     private var storageChannel: MethodChannel? = null
     private var downloadsChannel: MethodChannel? = null
     private var secureSessionChannel: MethodChannel? = null
     private var updaterChannel: MethodChannel? = null
+    private var playbackChannel: MethodChannel? = null
     private var networkChannel: MethodChannel? = null
     private var networkEvents: EventChannel? = null
     private var networkEventSink: EventChannel.EventSink? = null
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var lastNetworkType: String? = null
+    private var playbackActive = false
+    private var playbackTitle = "熊熊TV"
+    private var playbackSubtitle = ""
+    private var playbackAspectRatio = 16.0 / 9.0
+    private var playbackPlaying = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -39,10 +52,13 @@ class MainActivity : FlutterActivity() {
             val max = call.argument<Int>("max") ?: 0
             when (call.method) {
                 "start" -> result.success(
-                    if (DownloadForegroundService.isRunning()) {
-                        DownloadForegroundService.update(title, text, progress, max)
-                    } else {
-                        DownloadForegroundService.start(this, title, text, progress, max)
+                    run {
+                        requestNotificationPermission()
+                        if (DownloadForegroundService.isRunning()) {
+                            DownloadForegroundService.update(title, text, progress, max)
+                        } else {
+                            DownloadForegroundService.start(this, title, text, progress, max)
+                        }
                     },
                 )
                 "update" -> result.success(
@@ -129,6 +145,67 @@ class MainActivity : FlutterActivity() {
             }
         }
 
+        playbackChannel =
+            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "bear_tv/playback")
+        PlaybackForegroundService.onTogglePlayback = {
+            runOnUiThread {
+                playbackChannel?.invokeMethod("onTogglePlayback", null)
+            }
+        }
+        PlaybackForegroundService.onNext = {
+            runOnUiThread {
+                playbackChannel?.invokeMethod("onNextEpisode", null)
+            }
+        }
+        PlaybackForegroundService.onPrevious = {
+            runOnUiThread {
+                playbackChannel?.invokeMethod("onPreviousEpisode", null)
+            }
+        }
+        playbackChannel?.setMethodCallHandler { call, result ->
+            val args = call.arguments as? Map<*, *> ?: emptyMap<String, Any>()
+            when (call.method) {
+                "prepare" -> {
+                    playbackActive = true
+                    playbackTitle = args["title"] as? String ?: "熊熊TV"
+                    playbackSubtitle = args["subtitle"] as? String ?: ""
+                    playbackAspectRatio =
+                        (args["aspectRatio"] as? Number)?.toDouble()
+                            ?.coerceIn(0.42, 2.39) ?: (16.0 / 9.0)
+                    updatePictureInPictureParams()
+                    result.success(Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                }
+                "updateSession" -> {
+                    playbackActive = true
+                    playbackSubtitle =
+                        args["subtitle"] as? String ?: playbackSubtitle
+                    playbackAspectRatio =
+                        (args["aspectRatio"] as? Number)?.toDouble()
+                            ?.coerceIn(0.42, 2.39) ?: playbackAspectRatio
+                    val playing = args["isPlaying"] as? Boolean ?: false
+                    playbackPlaying = playing
+                    if (playing) requestNotificationPermission()
+                    PlaybackForegroundService.update(
+                        context = this,
+                        title = playbackTitle,
+                        subtitle = playbackSubtitle,
+                        isPlaying = playing,
+                        positionMs = (args["positionMs"] as? Number)?.toLong() ?: 0L,
+                        durationMs = (args["durationMs"] as? Number)?.toLong() ?: 0L,
+                    )
+                    updatePictureInPictureParams()
+                    result.success(null)
+                }
+                "enterPictureInPicture" -> result.success(enterPlaybackPip())
+                "stop" -> {
+                    playbackActive = false
+                    PlaybackForegroundService.stop(this)
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
         connectivityManager = getSystemService(ConnectivityManager::class.java)
         networkChannel =
             MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NETWORK_CHANNEL)
@@ -151,6 +228,100 @@ class MainActivity : FlutterActivity() {
             }
         })
         startNetworkMonitoring()
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (
+            playbackActive &&
+            playbackPlaying &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+        ) {
+            enterPlaybackPip()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration,
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        playbackChannel?.invokeMethod(
+            "onPipStateChanged",
+            mapOf("active" to isInPictureInPictureMode),
+        )
+    }
+
+    private fun enterPlaybackPip(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !playbackActive) return false
+        return runCatching {
+            enterPictureInPictureMode(buildPictureInPictureParams())
+        }.getOrDefault(false)
+    }
+
+    private fun updatePictureInPictureParams() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !playbackActive) return
+        runCatching { setPictureInPictureParams(buildPictureInPictureParams()) }
+    }
+
+    private fun buildPictureInPictureParams(): PictureInPictureParams {
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(
+                Rational(
+                    (playbackAspectRatio * 1000).roundToInt().coerceAtLeast(1),
+                    1000,
+                ),
+            )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder
+                .setAutoEnterEnabled(playbackPlaying)
+                .setSeamlessResizeEnabled(true)
+        }
+        builder.setActions(
+            listOf(
+                RemoteAction(
+                    Icon.createWithResource(
+                        this,
+                        if (playbackPlaying) {
+                            android.R.drawable.ic_media_pause
+                        } else {
+                            android.R.drawable.ic_media_play
+                        },
+                    ),
+                    if (playbackPlaying) "暂停" else "播放",
+                    if (playbackPlaying) "暂停" else "播放",
+                    PlaybackForegroundService.pipActionIntent(
+                        this,
+                        PlaybackForegroundService.PIP_ACTION_TOGGLE,
+                        21,
+                    ),
+                ),
+                RemoteAction(
+                    Icon.createWithResource(this, android.R.drawable.ic_media_next),
+                    "下一集",
+                    "播放下一集",
+                    PlaybackForegroundService.pipActionIntent(
+                        this,
+                        PlaybackForegroundService.PIP_ACTION_NEXT,
+                        22,
+                    ),
+                ),
+            ),
+        )
+        return builder.build()
+    }
+
+    private fun requestNotificationPermission() {
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                PLAYBACK_NOTIFICATION_PERMISSION,
+            )
+        }
     }
 
     private fun freeBytes(path: String): Long? = try {
@@ -312,6 +483,11 @@ class MainActivity : FlutterActivity() {
         downloadsChannel?.setMethodCallHandler(null)
         secureSessionChannel?.setMethodCallHandler(null)
         updaterChannel?.setMethodCallHandler(null)
+        playbackChannel?.setMethodCallHandler(null)
+        PlaybackForegroundService.onTogglePlayback = null
+        PlaybackForegroundService.onNext = null
+        PlaybackForegroundService.onPrevious = null
+        PlaybackForegroundService.stop(this)
         networkChannel?.setMethodCallHandler(null)
         networkEvents?.setStreamHandler(null)
         networkCallback?.let {
@@ -330,5 +506,6 @@ class MainActivity : FlutterActivity() {
         const val UPDATER_CHANNEL = "bear_tv/mobile_updater"
         const val NETWORK_CHANNEL = "bear_tv/network"
         const val NETWORK_EVENTS = "bear_tv/network_events"
+        const val PLAYBACK_NOTIFICATION_PERMISSION = 7402
     }
 }

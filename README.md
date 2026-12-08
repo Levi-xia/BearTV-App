@@ -64,6 +64,8 @@ Android APK，iOS 正式分发需要另行配置 Apple 签名和 TestFlight/App 
 - 完整缓存优先，其次使用下载中的 HLS 前缀，最后回退在线播放。
 - 支持倍速、片头片尾跳过、自动下一集和断点续播。
 - Mobile 播放器支持屏幕锁定：锁定时屏蔽误触，并只保留锁按钮和只读进度提示。
+- Mobile iOS 支持后台音频和锁屏媒体控制；Mobile Android 支持后台音频、
+  系统画中画、锁屏媒体控制和前台播放通知。
 - 播放器准备完成并定位到续播点后才保存进度，加载中退出不会覆盖原记录。
 - TV 使用 fvp/libmdk，并针对电视盒子优化缓冲、HTTP 重连、demux 缓存和 seek 合并。
 - Mobile 默认使用 ExoPlayer/AVPlayer，兼容 Android 本地缓存和 iOS `.movpkg`，同时提供 fvp 编译开关用于兼容性对照。
@@ -75,6 +77,8 @@ Android APK，iOS 正式分发需要另行配置 Apple 签名和 TestFlight/App 
 - TV 和 Mobile Android 提供下载管理、缓存状态和下载进度。
 - Mobile iOS 使用系统后台下载；MP4 使用 `URLSession`，HLS 使用
   `AVAssetDownloadURLSession`。iOS HLS 需整集下载完成后才能离线播放。
+- iOS 16.2 及以上机型在下载期间显示锁屏和灵动岛实时进度；Android
+  使用持续通知展示下载进度和任务状态。
 
 ### 弹幕
 
@@ -330,6 +334,8 @@ apps/
 - 未配置 CMS 时只能浏览 TMDB 目录，不能播放。
 - 同一资源在不同设备和播放器上可能受解码器、Header 或 CDN 策略影响。
 - iOS HLS 离线缓存依赖系统 `.movpkg`，不能边下边播。
+- Mobile iOS 暂提供后台音频和锁屏媒体控制；自动画中画需要接入原生
+  `AVPlayer`，当前默认播放器插件不开放该实例，因此 iOS 小窗播放暂未启用。
 - Web 工程仅用于 UI 预览，不作为正式播放或下载平台。
 - 当前 Releases 只包含 Android APK。
 

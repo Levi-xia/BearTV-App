@@ -7,6 +7,7 @@ import 'package:video_player/video_player.dart';
 
 import '../core/mobile_app_controller.dart';
 import '../data/downloads/download_models.dart';
+import 'playback_platform.dart';
 
 class _PendingOnlineOpen {
   const _PendingOnlineOpen({
@@ -153,7 +154,18 @@ class MobilePlaybackController extends ChangeNotifier {
     this.cmsHit,
     this.historyEntry,
     MobileVideoController? video,
-  }) : video = video ?? MobileVideoController();
+    MobilePlaybackPlatform? playbackPlatform,
+  })  : video = video ?? MobileVideoController(),
+        playbackPlatform = playbackPlatform ?? MobilePlaybackPlatform() {
+    this.playbackPlatform.onTogglePlayback = () => unawaited(togglePlay());
+    this.playbackPlatform.onNextEpisode = () {
+      if (hasNext) unawaited(selectEpisode(episodeIndex + 1));
+    };
+    this.playbackPlatform.onPreviousEpisode = () {
+      if (episodeIndex > 0) unawaited(selectEpisode(episodeIndex - 1));
+    };
+    this.playbackPlatform.addListener(_handlePlaybackPlatformChanged);
+  }
 
   final MobileAppController app;
   final VodItem? tmdbItem;
@@ -161,6 +173,7 @@ class MobilePlaybackController extends ChangeNotifier {
   final HistoryEntry? historyEntry;
 
   final MobileVideoController video;
+  final MobilePlaybackPlatform playbackPlatform;
   bool loading = true;
   bool changingEpisode = false;
   bool seeking = false;
@@ -197,6 +210,8 @@ class MobilePlaybackController extends ChangeNotifier {
   bool _continuingOnlinePlayback = false;
   bool _resumeAfterCellularApproval = false;
   _PendingOnlineOpen? _pendingOnlineOpen;
+  int _lastPlatformPositionSecond = -1;
+  bool? _lastPlatformPlaying;
   Timer? _saveTimer;
   static const int _partialSwitchLeadMs = 15 * 1000;
   static const int _partialResumeMarginMs = 20 * 1000;
@@ -511,6 +526,7 @@ class MobilePlaybackController extends ChangeNotifier {
           }
           _playStarted = true;
           _lastCompleted = false;
+          unawaited(_prepareNativePlayback());
           notifyListeners();
           return true;
         } catch (error) {
@@ -676,7 +692,10 @@ class MobilePlaybackController extends ChangeNotifier {
 
     if (playingPartial) {
       await _checkPartialFrontier();
-      if (!_disposed) notifyListeners();
+      if (!_disposed) {
+        _syncNativePlaybackProgress();
+        notifyListeners();
+      }
       return;
     }
 
@@ -690,7 +709,78 @@ class MobilePlaybackController extends ChangeNotifier {
       }
     }
     if (!_disposed) notifyListeners();
+    _syncNativePlaybackProgress();
   }
+
+  Future<void> _prepareNativePlayback() async {
+    final raw = video.raw;
+    final data = detail;
+    if (raw == null || data == null) return;
+    final mediaTitle =
+        item?.title.isNotEmpty == true ? item!.title : data.title;
+    final episode = currentEpisode;
+    await playbackPlatform.prepare(
+      title: mediaTitle,
+      subtitle: episode?.title ?? '',
+      aspectRatio: raw.value.aspectRatio,
+    );
+    _syncNativePlaybackProgress(force: true);
+  }
+
+  void _syncNativePlaybackProgress({bool force = false}) {
+    if (_disposed || !playbackPlatform.supportsBackgroundPlayback) return;
+    final current = value;
+    if (current == null || !current.isInitialized) return;
+    final second = current.position.inSeconds;
+    if (!force &&
+        second == _lastPlatformPositionSecond &&
+        current.isPlaying == _lastPlatformPlaying) {
+      return;
+    }
+    _lastPlatformPositionSecond = second;
+    _lastPlatformPlaying = current.isPlaying;
+    unawaited(playbackPlatform.updateSession(
+      isPlaying: current.isPlaying,
+      position: current.position,
+      duration: current.duration,
+      subtitle: currentEpisode?.title,
+      aspectRatio: current.aspectRatio,
+    ));
+  }
+
+  void _handlePlaybackPlatformChanged() {
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> handleAppPaused({bool resumePlayback = false}) async {
+    if (_disposed) return;
+    if (resumePlayback && !_disposed) {
+      // video_player's built-in lifecycle observer pauses on the paused event.
+      // With the platform audio mode enabled we resume after that observer has
+      // run, keeping audio alive without maintaining a modified player plugin.
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      if (!_disposed && value?.isInitialized == true) {
+        try {
+          await video.play();
+        } catch (cause) {
+          error = '后台播放恢复失败：${_brief(cause)}';
+        }
+      }
+    }
+    await saveProgress();
+    if (resumePlayback && playbackPlatform.supportsPictureInPicture) {
+      await playbackPlatform.enterPictureInPicture();
+    }
+    _syncNativePlaybackProgress(force: true);
+  }
+
+  void handleAppResumed() {
+    if (_disposed) return;
+    _syncNativePlaybackProgress(force: true);
+  }
+
+  Future<bool> enterPictureInPicture() =>
+      playbackPlatform.enterPictureInPicture();
 
   int _partialFrontierMs() {
     final id = _partialTaskId;
@@ -1139,6 +1229,8 @@ class MobilePlaybackController extends ChangeNotifier {
       unawaited(saveProgress().then((_) => app.account.syncNow()));
     }
     _disposed = true;
+    playbackPlatform.removeListener(_handlePlaybackPlatformChanged);
+    playbackPlatform.dispose();
     video.dispose();
     super.dispose();
   }

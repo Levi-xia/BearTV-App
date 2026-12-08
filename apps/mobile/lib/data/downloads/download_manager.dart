@@ -589,6 +589,9 @@ class DownloadManager extends ChangeNotifier {
       : DownloadStatus.queued;
 
   Future<void> _waitForWifi() async {
+    if (_engine case final IosBackgroundDownloadEngine ios) {
+      await ios.updateLiveActivity(waitingForWifi: true);
+    }
     for (final task in _tasks.values.toList()) {
       if (!networkBlocksDownloads) return;
       if (task.status != DownloadStatus.downloading &&
@@ -615,6 +618,9 @@ class DownloadManager extends ChangeNotifier {
   }
 
   Future<void> _resumeWaitingForWifi() async {
+    if (_engine case final IosBackgroundDownloadEngine ios) {
+      await ios.updateLiveActivity(waitingForWifi: false);
+    }
     for (final task in _tasks.values.toList()) {
       if (task.status != DownloadStatus.waitingForWifi) continue;
       final queued = task.copyWith(

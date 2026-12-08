@@ -74,6 +74,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   bool _descriptionExpanded = false;
   String _structureSignature = '';
   bool _wasLoading = true;
+  bool _wasPlayingBeforeBackground = false;
 
   @override
   void didChangeDependencies() {
@@ -99,12 +100,22 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive) {
-      final value = playback;
-      if (value == null) return;
-      unawaited(value.video.pause());
-      unawaited(value.saveProgress().then((_) => value.app.account.syncNow()));
+    final value = playback;
+    if (value == null) return;
+    if (state == AppLifecycleState.inactive) {
+      _wasPlayingBeforeBackground = value.value?.isPlaying == true;
+    } else if (state == AppLifecycleState.paused) {
+      unawaited(
+        value
+            .handleAppPaused(
+              resumePlayback: _wasPlayingBeforeBackground,
+            )
+            .then((_) => value.app.account.syncNow()),
+      );
+      _wasPlayingBeforeBackground = false;
+    } else if (state == AppLifecycleState.resumed) {
+      _wasPlayingBeforeBackground = false;
+      value.handleAppResumed();
     }
   }
 
@@ -140,6 +151,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       controller?.lineIndex,
       controller?.episodeIndex,
       controller?.cellularPlaybackConfirmationPending,
+      controller?.playbackPlatform.pipActive,
     ].join('|');
     if (signature != _structureSignature) {
       _structureSignature = signature;
@@ -240,7 +252,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
           unawaited(_setFullscreen(false));
         }
       },
-      child: _fullscreen
+      child: controller.playbackPlatform.pipActive || _fullscreen
           ? _buildFullscreen(context, controller)
           : _buildInlinePage(context, controller),
     );
@@ -300,8 +312,12 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     final settings = controller.app.settings;
     final playbackBusy = controller.loading || controller.changingEpisode;
     final networkBlocked = controller.cellularPlaybackConfirmationPending;
-    final controlsInteractive =
-        controlsVisible && !playbackBusy && !networkBlocked && !_isLocked;
+    final pipActive = controller.playbackPlatform.pipActive;
+    final controlsInteractive = controlsVisible &&
+        !playbackBusy &&
+        !networkBlocked &&
+        !pipActive &&
+        !_isLocked;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: _toggleControls,
@@ -387,7 +403,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
             Center(
               child: AspectRatio(
                 aspectRatio: raw.value.aspectRatio,
-                child: VideoPlayer(raw),
+                child: IgnorePointer(child: VideoPlayer(raw)),
               ),
             )
           else
@@ -471,6 +487,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
             ),
           ),
           if (!playbackBusy &&
+              !pipActive &&
               shouldShowPlayerLockButton(
                 locked: _isLocked,
                 controlsVisible: controlsVisible,
@@ -492,6 +509,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
               ),
             ),
           if (!playbackBusy &&
+              !pipActive &&
               shouldShowPlayerLockedProgress(
                 locked: _isLocked,
                 lockUiVisible: _lockUiVisible,
@@ -1196,6 +1214,30 @@ class _PlaybackCacheBadge extends StatelessWidget {
   }
 }
 
+class _PictureInPictureButton extends StatelessWidget {
+  const _PictureInPictureButton({required this.controller});
+
+  final MobilePlaybackController controller;
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+        tooltip: '画中画播放',
+        visualDensity: VisualDensity.compact,
+        onPressed: () async {
+          final opened = await controller.enterPictureInPicture();
+          if (!opened && context.mounted) {
+            _showTopToast(context, '当前设备或系统设置不支持画中画');
+          }
+        },
+        icon: Icon(
+          controller.playbackPlatform.pipActive
+              ? Icons.picture_in_picture_alt_rounded
+              : Icons.picture_in_picture_alt_outlined,
+          size: 20,
+        ),
+      );
+}
+
 class _PlayerLockButton extends StatelessWidget {
   const _PlayerLockButton({required this.locked, required this.onPressed});
 
@@ -1404,6 +1446,8 @@ class _InlineVideoControls extends StatelessWidget {
                       ),
                     ),
                   ),
+                  if (controller.playbackPlatform.supportsPictureInPicture)
+                    _PictureInPictureButton(controller: controller),
                   _PlaybackCacheBadge(controller: controller),
                 ],
               ),
@@ -1528,6 +1572,8 @@ class _FullscreenControls extends StatelessWidget {
                       ),
                     ),
                   ),
+                  if (controller.playbackPlatform.supportsPictureInPicture)
+                    _PictureInPictureButton(controller: controller),
                   _PlaybackCacheBadge(controller: controller),
                 ],
               ),
