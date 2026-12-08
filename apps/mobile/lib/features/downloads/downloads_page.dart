@@ -162,117 +162,243 @@ class _DownloadSummary extends StatelessWidget {
   final VoidCallback onConcurrency;
 
   @override
-  Widget build(BuildContext context) => Card(
-        clipBehavior: Clip.antiAlias,
-        child: Ink(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xFF122340), AppColors.cardBg],
-            ),
+  Widget build(BuildContext context) {
+    final blocked = downloads.networkBlocksDownloads;
+    final waiting = downloads.activeTasks.any((task) => task.isWaitingForWifi);
+    final statusColor = !downloads.networkConnected
+        ? AppColors.textDim
+        : blocked
+            ? AppColors.accent2
+            : AppColors.live;
+    final statusText = !downloads.networkConnected
+        ? '网络未连接'
+        : downloads.isCellular
+            ? blocked
+                ? waiting
+                    ? '移动网络 · 等待WIFI中'
+                    : '移动网络 · 下载已暂停'
+                : '移动网络 · 已允许下载'
+            : '当前网络 · 下载不受流量限制';
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: Ink(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF10213B), AppColors.cardBg],
           ),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    const Expanded(
-                      child: Text(
-                        '下载任务',
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w800,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 15, 16, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: statusColor.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(11),
+                    ),
+                    child: Icon(
+                      blocked
+                          ? Icons.wifi_off_rounded
+                          : Icons.downloading_rounded,
+                      color: statusColor,
+                      size: 21,
+                    ),
+                  ),
+                  const SizedBox(width: 11),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          '下载状态',
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                          ),
                         ),
-                      ),
+                        const SizedBox(height: 2),
+                        Text(
+                          statusText,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: statusColor,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
                     ),
-                    TextButton.icon(
-                      onPressed: onConcurrency,
-                      icon: const Icon(Icons.tune_rounded, size: 18),
-                      label: Text('并发 ${downloads.concurrency}'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 24,
-                  runSpacing: 12,
-                  children: [
-                    _Metric(
-                      icon: Icons.downloading_rounded,
+                  ),
+                  TextButton(
+                    onPressed: onConcurrency,
+                    child: Text('并发 ${downloads.concurrency}'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 13),
+              Row(
+                children: [
+                  Expanded(
+                    child: _StatusMetric(
                       label: '正在下载',
                       value: '${downloads.runningCount}',
                     ),
-                    _Metric(
-                      icon: Icons.speed_rounded,
+                  ),
+                  const _MetricDivider(),
+                  Expanded(
+                    child: _StatusMetric(
                       label: '当前速度',
                       value: downloads.totalSpeed > 0
                           ? formatSpeed(downloads.totalSpeed)
                           : '—',
                     ),
-                    _Metric(
-                      icon: Icons.storage_rounded,
+                  ),
+                  const _MetricDivider(),
+                  Expanded(
+                    child: _StatusMetric(
                       label: '剩余空间',
                       value: downloads.freeSpaceBytes == null
                           ? '—'
                           : formatBytes(downloads.freeSpaceBytes!),
                     ),
-                    _Metric(
-                      icon: Icons.download_done_rounded,
+                  ),
+                  const _MetricDivider(),
+                  Expanded(
+                    child: _StatusMetric(
                       label: '已完成',
                       value: '${downloads.completedCount}',
                     ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 13),
+              Container(
+                padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.045),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppColors.glassBorder),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      downloads.isCellular
+                          ? Icons.signal_cellular_alt_rounded
+                          : Icons.wifi_rounded,
+                      color: statusColor,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            '允许使用流量下载',
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          const SizedBox(height: 1),
+                          Text(
+                            !downloads.networkConnected
+                                ? '连接网络后将按此设置执行下载'
+                                : downloads.allowCellularDownloads
+                                    ? '蜂窝网络下会继续下载任务'
+                                    : '蜂窝网络下等待WIFI，恢复后自动继续',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: AppColors.textDim,
+                              fontSize: 11,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Switch.adaptive(
+                      value: downloads.allowCellularDownloads,
+                      onChanged: downloads.available
+                          ? (value) {
+                              downloads
+                                  .setAllowCellularDownloads(value)
+                                  .catchError((Object error) {
+                                debugPrint(
+                                  '[downloads] failed to save cellular '
+                                  'preference: $error',
+                                );
+                              });
+                            }
+                          : null,
+                    ),
                   ],
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
-      );
+      ),
+    );
+  }
 }
 
-class _Metric extends StatelessWidget {
-  const _Metric({
-    required this.icon,
+class _StatusMetric extends StatelessWidget {
+  const _StatusMetric({
     required this.label,
     required this.value,
   });
-  final IconData icon;
+
   final String label;
   final String value;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-        width: 120,
-        child: Row(
-          children: [
-            Icon(icon, size: 19, color: AppColors.accent2),
-            const SizedBox(width: 7),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    label,
-                    style: const TextStyle(
-                      color: AppColors.textDim,
-                      fontSize: 13,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    value,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w800),
-                  ),
-                ],
+  Widget build(BuildContext context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: AppColors.textDim,
+              fontSize: 11,
+            ),
+          ),
+          const SizedBox(height: 3),
+          SizedBox(
+            height: 20,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                value,
+                maxLines: 1,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                ),
               ),
             ),
-          ],
-        ),
+          ),
+        ],
+      );
+}
+
+class _MetricDivider extends StatelessWidget {
+  const _MetricDivider();
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: 1,
+        height: 31,
+        margin: const EdgeInsets.symmetric(horizontal: 8),
+        color: AppColors.glassBorder,
       );
 }
 
@@ -424,13 +550,17 @@ class _DownloadTaskRow extends StatelessWidget {
                   ? Icons.check_circle_rounded
                   : task.status == DownloadStatus.failed
                       ? Icons.error_outline_rounded
-                      : Icons.downloading_rounded,
+                      : task.status == DownloadStatus.waitingForWifi
+                          ? Icons.wifi_off_rounded
+                          : Icons.downloading_rounded,
               size: 20,
               color: task.status == DownloadStatus.failed
                   ? Theme.of(context).colorScheme.error
                   : task.status == DownloadStatus.completed
                       ? AppColors.live
-                      : AppColors.accent,
+                      : task.status == DownloadStatus.waitingForWifi
+                          ? AppColors.accent2
+                          : AppColors.accent,
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -454,6 +584,7 @@ class _DownloadTaskRow extends StatelessWidget {
                           ? '下载中 ${(task.progress * 100).round()}% · iOS 完成后可离线播放'
                           : '下载中 ${(task.progress * 100).round()}%',
                       DownloadStatus.queued => '等待下载',
+                      DownloadStatus.waitingForWifi => '等待WIFI中',
                       DownloadStatus.paused => '已暂停',
                       DownloadStatus.failed =>
                         task.error.isEmpty ? '下载失败' : task.error,
@@ -478,7 +609,8 @@ class _DownloadTaskRow extends StatelessWidget {
                 icon: const Icon(Icons.play_arrow_rounded),
               ),
             if (task.status == DownloadStatus.downloading ||
-                task.status == DownloadStatus.queued)
+                task.status == DownloadStatus.queued ||
+                task.status == DownloadStatus.waitingForWifi)
               IconButton(
                 tooltip: '暂停',
                 visualDensity: VisualDensity.compact,

@@ -1,6 +1,7 @@
 import 'package:bear_tv_core/bear_tv_core.dart';
 import 'package:bear_tv_mobile/core/account_controller.dart';
 import 'package:bear_tv_mobile/core/mobile_app_controller.dart';
+import 'package:bear_tv_mobile/core/network_monitor.dart';
 import 'package:bear_tv_mobile/data/history_store.dart';
 import 'package:bear_tv_mobile/data/downloads/download_manager.dart';
 import 'package:bear_tv_mobile/data/downloads/download_models.dart';
@@ -147,6 +148,18 @@ class _FakePartialDownloads extends DownloadManager {
   DownloadTask? taskById(String id) => task.id == id ? task : null;
 }
 
+class _FakeCachedDownloads extends DownloadManager {
+  @override
+  List<String> localUrlsFor({
+    required String sourceId,
+    required String vodId,
+    String? episodeUrl,
+    String? episodeTitle,
+    int? episodeIndex,
+  }) =>
+      const ['file:///tmp/mobile-cache.mp4'];
+}
+
 Future<MobileAppController> _app(DownloadManager downloads) async {
   SharedPreferences.setMockInitialValues({});
   final settings = MobileSettingsStore();
@@ -276,5 +289,129 @@ void main() {
     expect(video.openedUrls.last, 'https://example.com/1.mp4');
     expect(video.openedAt.last, const Duration(seconds: 110));
     expect(video.openedHeaders.last, isNotEmpty);
+  });
+
+  test('cellular playback waits for confirmation before opening an online URL',
+      () async {
+    final app = await _app(DownloadManager());
+    app.networkMonitor.setTypeForTesting(MobileNetworkType.cellular);
+    final video = _FakeMobileVideoController();
+    final controller = MobilePlaybackController(app: app, video: video);
+    addTearDown(app.dispose);
+    addTearDown(controller.dispose);
+    controller.item = _item;
+
+    await controller.playResource(const ResourceOption(
+      sourceId: 'demo',
+      sourceName: '示例源',
+      vodId: '42',
+      title: '测试剧',
+      episodeCount: 2,
+      available: true,
+      detail: _detail,
+    ));
+
+    expect(controller.cellularPlaybackConfirmationPending, isTrue);
+    expect(video.openedUrls, isEmpty);
+
+    await controller.continueOnlinePlayback();
+
+    expect(controller.cellularPlaybackConfirmationPending, isFalse);
+    expect(video.openedUrls.single, 'https://example.com/1.mp4');
+    expect(video.raw?.value.isPlaying, isTrue);
+  });
+
+  test('cellular playback opens completed cache without confirmation',
+      () async {
+    final app = await _app(_FakeCachedDownloads());
+    app.networkMonitor.setTypeForTesting(MobileNetworkType.cellular);
+    final video = _FakeMobileVideoController();
+    final controller = MobilePlaybackController(app: app, video: video);
+    addTearDown(app.dispose);
+    addTearDown(controller.dispose);
+    controller.item = _item;
+
+    await controller.playResource(const ResourceOption(
+      sourceId: 'demo',
+      sourceName: '示例源',
+      vodId: '42',
+      title: '测试剧',
+      episodeCount: 2,
+      available: true,
+      detail: _detail,
+    ));
+
+    expect(controller.cellularPlaybackConfirmationPending, isFalse);
+    expect(video.openedUrls.single, 'file:///tmp/mobile-cache.mp4');
+  });
+
+  test('cellular playback opens a partial HLS prefix without confirmation',
+      () async {
+    final task = DownloadTask(
+      id: 'partial-waiting-task',
+      itemKey: _item.key,
+      item: _item,
+      sourceId: 'demo',
+      sourceName: '示例源',
+      vodId: '42',
+      episodeTitle: '第1集',
+      episodeUrl: 'https://example.com/1.mp4',
+      status: DownloadStatus.waitingForWifi,
+      playableMs: 120000,
+      durationMs: 600000,
+    );
+    final app = await _app(_FakePartialDownloads(task));
+    app.networkMonitor.setTypeForTesting(MobileNetworkType.cellular);
+    final video = _FakeMobileVideoController();
+    final controller = MobilePlaybackController(app: app, video: video);
+    addTearDown(app.dispose);
+    addTearDown(controller.dispose);
+    controller.item = _item;
+
+    await controller.playResource(const ResourceOption(
+      sourceId: 'demo',
+      sourceName: '示例源',
+      vodId: '42',
+      title: '测试剧',
+      episodeCount: 2,
+      available: true,
+      detail: _detail,
+    ));
+
+    expect(controller.cellularPlaybackConfirmationPending, isFalse);
+    expect(video.openedUrls.single, 'file:///tmp/mobile-partial.m3u8');
+    expect(controller.playingPartial, isTrue);
+  });
+
+  test('switching an online playback from WIFI to cellular pauses for consent',
+      () async {
+    final app = await _app(DownloadManager());
+    app.networkMonitor.setTypeForTesting(MobileNetworkType.wifi);
+    final video = _FakeMobileVideoController();
+    final controller = MobilePlaybackController(app: app, video: video);
+    addTearDown(app.dispose);
+    addTearDown(controller.dispose);
+    controller.item = _item;
+
+    await controller.playResource(const ResourceOption(
+      sourceId: 'demo',
+      sourceName: '示例源',
+      vodId: '42',
+      title: '测试剧',
+      episodeCount: 2,
+      available: true,
+      detail: _detail,
+    ));
+    expect(video.raw?.value.isPlaying, isTrue);
+
+    app.networkMonitor.setTypeForTesting(MobileNetworkType.cellular);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(controller.cellularPlaybackConfirmationPending, isTrue);
+    expect(video.raw?.value.isPlaying, isFalse);
+
+    await controller.continueOnlinePlayback();
+    expect(controller.cellularPlaybackConfirmationPending, isFalse);
+    expect(video.raw?.value.isPlaying, isTrue);
   });
 }

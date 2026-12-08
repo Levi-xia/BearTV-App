@@ -8,6 +8,18 @@ import 'package:video_player/video_player.dart';
 import '../core/mobile_app_controller.dart';
 import '../data/downloads/download_models.dart';
 
+class _PendingOnlineOpen {
+  const _PendingOnlineOpen({
+    required this.autoplay,
+    required this.resumeAt,
+    required this.allowPartial,
+  });
+
+  final bool autoplay;
+  final Duration resumeAt;
+  final bool allowPartial;
+}
+
 class MobileVideoController extends ChangeNotifier {
   VideoPlayerController? _controller;
   bool _completed = false;
@@ -155,6 +167,7 @@ class MobilePlaybackController extends ChangeNotifier {
   Duration seekTarget = Duration.zero;
   bool playingFromCache = false;
   bool playingPartial = false;
+  bool cellularPlaybackConfirmationPending = false;
   int partialPlayableMs = 0;
   String cacheFallbackMessage = '';
   String error = '';
@@ -179,6 +192,11 @@ class MobilePlaybackController extends ChangeNotifier {
   int _selectionGeneration = 0;
   bool _videoListenerAttached = false;
   bool _downloadsListenerAttached = false;
+  bool _networkListenerAttached = false;
+  bool _cellularApprovedForCurrentMedia = false;
+  bool _continuingOnlinePlayback = false;
+  bool _resumeAfterCellularApproval = false;
+  _PendingOnlineOpen? _pendingOnlineOpen;
   Timer? _saveTimer;
   static const int _partialSwitchLeadMs = 15 * 1000;
   static const int _partialResumeMarginMs = 20 * 1000;
@@ -206,10 +224,14 @@ class MobilePlaybackController extends ChangeNotifier {
         episodeIndex + 1 < d.playLines[lineIndex].episodes.length;
   }
 
+  bool get playingOnline =>
+      _playStarted && !playingFromCache && !playingPartial && value != null;
+
   void refresh() => notifyListeners();
 
   Future<void> start() async {
     if (_disposed) return;
+    _attachNetworkListener();
     _playStarted = false;
     loading = true;
     error = '';
@@ -275,7 +297,13 @@ class MobilePlaybackController extends ChangeNotifier {
       detail = resolved;
       _restoreHistory(preserveSelection: explicitSelection);
       final opened = await _openCurrent(autoplay: true);
-      if (!opened) return;
+      if (!opened) {
+        if (cellularPlaybackConfirmationPending) {
+          loading = false;
+          notifyListeners();
+        }
+        return;
+      }
       if (_disposed) return;
       loading = false;
       notifyListeners();
@@ -361,6 +389,7 @@ class MobilePlaybackController extends ChangeNotifier {
     bool autoplay = false,
     Duration? resumeAtOverride,
     bool allowPartial = true,
+    bool allowCellular = false,
   }) async {
     final openGeneration = ++_openGeneration;
     _seekGeneration++;
@@ -369,6 +398,9 @@ class MobilePlaybackController extends ChangeNotifier {
     _lastCompleted = false;
     playingFromCache = false;
     playingPartial = false;
+    cellularPlaybackConfirmationPending = false;
+    _pendingOnlineOpen = null;
+    _cellularApprovedForCurrentMedia = allowCellular;
     partialPlayableMs = 0;
     _partialTaskId = null;
     _partialNotifyMs = 0;
@@ -436,6 +468,21 @@ class MobilePlaybackController extends ChangeNotifier {
     for (final candidate in candidates) {
       for (final url in candidate.urls) {
         if (_disposed || openGeneration != _openGeneration) return false;
+        final isOnlineCandidate = !candidate.cached && !candidate.partial;
+        if (isOnlineCandidate &&
+            app.networkMonitor.isCellular &&
+            !_cellularApprovedForCurrentMedia) {
+          _pendingOnlineOpen = _PendingOnlineOpen(
+            autoplay: autoplay,
+            resumeAt: resumeAt,
+            allowPartial: allowPartial,
+          );
+          cellularPlaybackConfirmationPending = true;
+          _resumeAfterCellularApproval = autoplay;
+          unawaited(video.pause());
+          notifyListeners();
+          return false;
+        }
         try {
           await video.open(
             url,
@@ -485,6 +532,7 @@ class MobilePlaybackController extends ChangeNotifier {
   }
 
   void _ensurePlaybackRuntime() {
+    _attachNetworkListener();
     if (!_videoListenerAttached) {
       video.addListener(_onVideoChanged);
       _videoListenerAttached = true;
@@ -496,6 +544,97 @@ class MobilePlaybackController extends ChangeNotifier {
     _saveTimer ??= Timer.periodic(const Duration(seconds: 30), (_) {
       unawaited(saveProgress());
     });
+  }
+
+  void _attachNetworkListener() {
+    if (_networkListenerAttached) return;
+    app.networkMonitor.addListener(_onNetworkChanged);
+    _networkListenerAttached = true;
+  }
+
+  void _onNetworkChanged() {
+    if (_disposed) return;
+    if (app.networkMonitor.isUnmetered) {
+      if (cellularPlaybackConfirmationPending) {
+        unawaited(continueOnlinePlayback());
+      } else {
+        notifyListeners();
+      }
+      return;
+    }
+    if (cellularPlaybackConfirmationPending || _continuingOnlinePlayback) {
+      notifyListeners();
+      return;
+    }
+    if (playingOnline &&
+        value?.isPlaying == true &&
+        !_cellularApprovedForCurrentMedia) {
+      _resumeAfterCellularApproval = true;
+      _pendingOnlineOpen = null;
+      cellularPlaybackConfirmationPending = true;
+      unawaited(video.pause());
+      notifyListeners();
+    }
+  }
+
+  /// Approves online playback for the current episode after the user accepts
+  /// the cellular-data warning. A later episode or resource asks again.
+  Future<void> continueOnlinePlayback() async {
+    if (_disposed ||
+        !cellularPlaybackConfirmationPending ||
+        _continuingOnlinePlayback) {
+      return;
+    }
+    final pending = _pendingOnlineOpen;
+    if (pending == null) {
+      _continuingOnlinePlayback = true;
+      try {
+        _cellularApprovedForCurrentMedia = true;
+        cellularPlaybackConfirmationPending = false;
+        if (_resumeAfterCellularApproval) await video.play();
+      } catch (cause) {
+        if (!_disposed) {
+          error = '在线播放恢复失败：${_brief(cause)}';
+        }
+      } finally {
+        _continuingOnlinePlayback = false;
+        if (!_disposed) notifyListeners();
+      }
+      return;
+    }
+
+    _continuingOnlinePlayback = true;
+    final hadPlayableVideo = value?.isInitialized == true;
+    if (hadPlayableVideo) {
+      changingEpisode = true;
+    } else {
+      loading = true;
+    }
+    error = '';
+    notifyListeners();
+    try {
+      final opened = await _openCurrent(
+        autoplay: pending.autoplay,
+        resumeAtOverride: pending.resumeAt,
+        allowPartial: pending.allowPartial,
+        allowCellular: true,
+      );
+      if (!opened || _disposed) return;
+      loading = false;
+      changingEpisode = false;
+      _ensurePlaybackRuntime();
+    } catch (cause) {
+      if (!_disposed) {
+        error = '在线播放启动失败：${_brief(cause)}';
+      }
+    } finally {
+      _continuingOnlinePlayback = false;
+      if (!_disposed) {
+        loading = false;
+        changingEpisode = false;
+        notifyListeners();
+      }
+    }
   }
 
   void _onDownloadsChanged() {
@@ -676,12 +815,43 @@ class MobilePlaybackController extends ChangeNotifier {
   }
 
   Future<void> togglePlay() async {
+    if (cellularPlaybackConfirmationPending) {
+      await continueOnlinePlayback();
+      return;
+    }
+    if (playingOnline &&
+        app.networkMonitor.isCellular &&
+        !_cellularApprovedForCurrentMedia) {
+      _resumeAfterCellularApproval = true;
+      cellularPlaybackConfirmationPending = true;
+      await video.pause();
+      notifyListeners();
+      return;
+    }
     final wasPlaying = value?.isPlaying == true;
     await video.toggle();
     if (wasPlaying) {
       await saveProgress();
       await app.account.syncNow();
     }
+    notifyListeners();
+  }
+
+  Future<void> resumePlayback() async {
+    if (cellularPlaybackConfirmationPending) {
+      await continueOnlinePlayback();
+      return;
+    }
+    if (playingOnline &&
+        app.networkMonitor.isCellular &&
+        !_cellularApprovedForCurrentMedia) {
+      _resumeAfterCellularApproval = true;
+      cellularPlaybackConfirmationPending = true;
+      await video.pause();
+      notifyListeners();
+      return;
+    }
+    await video.play();
     notifyListeners();
   }
 
@@ -756,7 +926,11 @@ class MobilePlaybackController extends ChangeNotifier {
     } finally {
       if (!_disposed && generation == _seekGeneration) {
         try {
-          if (positionMatched && resumeAfterSeek) await video.play();
+          if (positionMatched &&
+              resumeAfterSeek &&
+              !cellularPlaybackConfirmationPending) {
+            await video.play();
+          }
         } catch (cause) {
           error = '恢复播放失败：${_brief(cause)}';
         } finally {
@@ -956,6 +1130,10 @@ class MobilePlaybackController extends ChangeNotifier {
     if (_downloadsListenerAttached) {
       app.downloads.removeListener(_onDownloadsChanged);
       _downloadsListenerAttached = false;
+    }
+    if (_networkListenerAttached) {
+      app.networkMonitor.removeListener(_onNetworkChanged);
+      _networkListenerAttached = false;
     }
     if (persistPlayback) {
       unawaited(saveProgress().then((_) => app.account.syncNow()));

@@ -3,11 +3,15 @@ package com.levicy.bear.bear_tv_mobile
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.security.MessageDigest
@@ -17,6 +21,12 @@ class MainActivity : FlutterActivity() {
     private var downloadsChannel: MethodChannel? = null
     private var secureSessionChannel: MethodChannel? = null
     private var updaterChannel: MethodChannel? = null
+    private var networkChannel: MethodChannel? = null
+    private var networkEvents: EventChannel? = null
+    private var networkEventSink: EventChannel.EventSink? = null
+    private var connectivityManager: ConnectivityManager? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var lastNetworkType: String? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -118,6 +128,29 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        connectivityManager = getSystemService(ConnectivityManager::class.java)
+        networkChannel =
+            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NETWORK_CHANNEL)
+        networkChannel?.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "current" -> result.success(networkType())
+                else -> result.notImplemented()
+            }
+        }
+        networkEvents =
+            EventChannel(flutterEngine.dartExecutor.binaryMessenger, NETWORK_EVENTS)
+        networkEvents?.setStreamHandler(object : EventChannel.StreamHandler {
+            override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                networkEventSink = events
+                emitNetworkType()
+            }
+
+            override fun onCancel(arguments: Any?) {
+                networkEventSink = null
+            }
+        })
+        startNetworkMonitoring()
     }
 
     private fun freeBytes(path: String): Long? = try {
@@ -128,6 +161,48 @@ class MainActivity : FlutterActivity() {
         file.usableSpace.takeIf { it > 0 }
     } catch (_: Exception) {
         null
+    }
+
+    private fun startNetworkMonitoring() {
+        if (networkCallback != null) return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = emitNetworkType()
+            override fun onLost(network: Network) = emitNetworkType()
+            override fun onUnavailable() = emitNetworkType()
+            override fun onCapabilitiesChanged(
+                network: Network,
+                networkCapabilities: NetworkCapabilities,
+            ) = emitNetworkType()
+        }
+        networkCallback = callback
+        try {
+            connectivityManager?.registerDefaultNetworkCallback(callback)
+        } catch (_: Exception) {
+            networkCallback = null
+        }
+    }
+
+    private fun emitNetworkType() {
+        runOnUiThread {
+            val value = networkType()
+            if (value == lastNetworkType) return@runOnUiThread
+            lastNetworkType = value
+            networkEventSink?.success(value)
+        }
+    }
+
+    private fun networkType(): String {
+        val capabilities =
+            connectivityManager?.activeNetwork?.let {
+                connectivityManager?.getNetworkCapabilities(it)
+            } ?: return "none"
+        return when {
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+            connectivityManager?.isActiveNetworkMetered == true -> "cellular"
+            else -> "other"
+        }
     }
 
     private fun appInfo(): Map<String, Any> {
@@ -237,10 +312,23 @@ class MainActivity : FlutterActivity() {
         downloadsChannel?.setMethodCallHandler(null)
         secureSessionChannel?.setMethodCallHandler(null)
         updaterChannel?.setMethodCallHandler(null)
+        networkChannel?.setMethodCallHandler(null)
+        networkEvents?.setStreamHandler(null)
+        networkCallback?.let {
+            try {
+                connectivityManager?.unregisterNetworkCallback(it)
+            } catch (_: Exception) {
+                // The callback may already have been removed with the process.
+            }
+        }
+        networkCallback = null
+        networkEventSink = null
         super.onDestroy()
     }
 
     private companion object {
         const val UPDATER_CHANNEL = "bear_tv/mobile_updater"
+        const val NETWORK_CHANNEL = "bear_tv/network"
+        const val NETWORK_EVENTS = "bear_tv/network_events"
     }
 }

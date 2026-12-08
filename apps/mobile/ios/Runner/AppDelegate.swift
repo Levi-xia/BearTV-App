@@ -1,5 +1,6 @@
 import AVFoundation
 import Flutter
+import Network
 import Security
 import UIKit
 
@@ -10,6 +11,9 @@ import UIKit
   private var secureSessionChannel: FlutterMethodChannel?
   private var storageChannel: FlutterMethodChannel?
   private var mobileUpdaterChannel: FlutterMethodChannel?
+  private var networkChannel: FlutterMethodChannel?
+  private var networkEvents: FlutterEventChannel?
+  private var networkMonitorPlugin: NetworkMonitorPlugin?
 
   override func application(
     _ application: UIApplication,
@@ -114,6 +118,25 @@ import UIKit
         result(FlutterMethodNotImplemented)
       }
     }
+    let monitorPlugin = NetworkMonitorPlugin()
+    networkMonitorPlugin = monitorPlugin
+    networkChannel = FlutterMethodChannel(
+      name: "bear_tv/network",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    networkChannel?.setMethodCallHandler { call, result in
+      switch call.method {
+      case "current":
+        result(monitorPlugin.currentType)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    networkEvents = FlutterEventChannel(
+      name: "bear_tv/network_events",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    networkEvents?.setStreamHandler(monitorPlugin)
     downloadsPlugin = plugin
     BackgroundDownloadPlugin.shared = plugin
     plugin.backgroundCompletion = pendingBackgroundCompletion
@@ -150,6 +173,51 @@ import UIKit
     } else {
       pendingBackgroundCompletion = completionHandler
     }
+  }
+}
+
+private final class NetworkMonitorPlugin: NSObject, FlutterStreamHandler {
+  private let monitor = NWPathMonitor()
+  private var sink: FlutterEventSink?
+
+  override init() {
+    super.init()
+    monitor.pathUpdateHandler = { [weak self] path in
+      DispatchQueue.main.async {
+        self?.sink?(Self.type(of: path))
+      }
+    }
+    monitor.start(queue: DispatchQueue(label: "com.levicy.bear.network-monitor"))
+  }
+
+  var currentType: String {
+    Self.type(of: monitor.currentPath)
+  }
+
+  func onListen(
+    withArguments arguments: Any?,
+    eventSink: @escaping FlutterEventSink
+  ) -> FlutterError? {
+    sink = eventSink
+    eventSink(currentType)
+    return nil
+  }
+
+  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    sink = nil
+    return nil
+  }
+
+  private static func type(of path: NWPath) -> String {
+    guard path.status == .satisfied else { return "none" }
+    if path.usesInterfaceType(.wifi) { return "wifi" }
+    if path.usesInterfaceType(.cellular) { return "cellular" }
+    if path.usesInterfaceType(.wiredEthernet) { return "ethernet" }
+    return "other"
+  }
+
+  deinit {
+    monitor.cancel()
   }
 }
 

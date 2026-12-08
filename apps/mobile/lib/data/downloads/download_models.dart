@@ -6,7 +6,14 @@ import 'episode_identity.dart';
 ///
 /// `failed` deliberately stays in the 下载中 list so the user can retry it;
 /// partially downloaded segments are kept and resumed.
-enum DownloadStatus { queued, downloading, paused, completed, failed }
+enum DownloadStatus {
+  queued,
+  downloading,
+  waitingForWifi,
+  paused,
+  completed,
+  failed,
+}
 
 /// "Download these episodes of the current play line", produced by the play
 /// page's download sheet.
@@ -108,6 +115,7 @@ class DownloadTask {
   bool get isComplete => status == DownloadStatus.completed;
   bool get isRunning => status == DownloadStatus.downloading;
   bool get isQueued => status == DownloadStatus.queued;
+  bool get isWaitingForWifi => status == DownloadStatus.waitingForWifi;
   bool get needsRetry => status == DownloadStatus.failed;
 
   /// Ordering used when several records describe the same episode: a completed
@@ -116,6 +124,7 @@ class DownloadTask {
         DownloadStatus.completed => 4,
         DownloadStatus.downloading => 3,
         DownloadStatus.queued => 2,
+        DownloadStatus.waitingForWifi => 2,
         DownloadStatus.paused => 1,
         DownloadStatus.failed => 0,
       };
@@ -286,7 +295,8 @@ class DownloadGroup {
 
   bool get isActive => tasks.any((t) =>
       t.status == DownloadStatus.downloading ||
-      t.status == DownloadStatus.queued);
+      t.status == DownloadStatus.queued ||
+      t.status == DownloadStatus.waitingForWifi);
 
   int get totalBytes => tasks.fold(0, (sum, t) => sum + t.receivedBytes);
 

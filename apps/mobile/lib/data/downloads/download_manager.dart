@@ -5,6 +5,7 @@ import 'package:bear_tv_core/bear_tv_core.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../core/format.dart';
+import '../../core/network_monitor.dart';
 import 'download_engine.dart';
 import 'download_foreground.dart';
 import 'download_models.dart';
@@ -97,6 +98,8 @@ class DownloadManager extends ChangeNotifier {
   bool _initialized = false;
   bool _disposed = false;
   bool _available = false;
+  MobileNetworkType _networkType = MobileNetworkType.unknown;
+  bool _allowCellularDownloads = false;
 
   /// How many tasks may download at once. Persisted as `setting:concurrency`.
   int _concurrency = defaultConcurrency;
@@ -117,6 +120,12 @@ class DownloadManager extends ChangeNotifier {
   int get _nowMs => _clock().millisecondsSinceEpoch;
 
   bool get available => _initialized && _available && _store.available;
+  bool get isCellular => _networkType == MobileNetworkType.cellular;
+  bool get networkConnected =>
+      _networkType != MobileNetworkType.none &&
+      _networkType != MobileNetworkType.unknown;
+  bool get allowCellularDownloads => _allowCellularDownloads;
+  bool get networkBlocksDownloads => isCellular && !allowCellularDownloads;
   bool get supportsPartialPlayback => kIsWeb || !Platform.isIOS;
   String? get storageError => _store.error;
 
@@ -129,6 +138,47 @@ class DownloadManager extends ChangeNotifier {
   /// Episodes transferring right now — the tasks the speed figures cover.
   int get runningCount =>
       _tasks.values.where((t) => t.status == DownloadStatus.downloading).length;
+
+  Future<void> setNetworkType(MobileNetworkType type) async {
+    final previous = _networkType;
+    if (previous == type) return;
+    _networkType = type;
+    if (!_initialized) return;
+    if (networkBlocksDownloads) {
+      await _waitForWifi();
+    } else if (_allowsDownloads(type) ||
+        (isCellular && allowCellularDownloads)) {
+      await _resumeWaitingForWifi();
+    }
+    _notify(force: true);
+  }
+
+  Future<void> setAllowCellularDownloads(bool value) async {
+    if (_allowCellularDownloads == value) return;
+    if (_store.available) {
+      await _store.saveSetting(
+        'allowCellularDownloads',
+        value ? 'true' : 'false',
+      );
+    }
+    _allowCellularDownloads = value;
+    if (!_initialized) {
+      _notify(force: true);
+      return;
+    }
+    if (networkBlocksDownloads) {
+      await _waitForWifi();
+    } else if (_allowsDownloads(_networkType) ||
+        (isCellular && allowCellularDownloads)) {
+      await _resumeWaitingForWifi();
+    }
+    _notify(force: true);
+  }
+
+  bool _allowsDownloads(MobileNetworkType type) =>
+      type == MobileNetworkType.wifi ||
+      type == MobileNetworkType.ethernet ||
+      type == MobileNetworkType.other;
 
   /// Aggregate speed of all in-flight downloads, in bytes per second.
   int get totalSpeed {
@@ -211,6 +261,7 @@ class DownloadManager extends ChangeNotifier {
       .where((t) =>
           t.status == DownloadStatus.queued ||
           t.status == DownloadStatus.downloading ||
+          t.status == DownloadStatus.waitingForWifi ||
           t.status == DownloadStatus.paused ||
           t.status == DownloadStatus.failed)
       .length;
@@ -298,6 +349,8 @@ class DownloadManager extends ChangeNotifier {
         concurrencyOptions.contains(savedConcurrency)) {
       _concurrency = savedConcurrency;
     }
+    _allowCellularDownloads =
+        _store.setting('allowCellularDownloads') == 'true';
     await _startMediaServer();
 
     final resumeAfterRestore = <String>[];
@@ -307,11 +360,19 @@ class DownloadManager extends ChangeNotifier {
       // files, but pause until the user resumes.
       if (task.status == DownloadStatus.queued ||
           task.status == DownloadStatus.downloading) {
-        if (!kIsWeb && Platform.isIOS) resumeAfterRestore.add(task.id);
-        task = task.copyWith(
-          status: DownloadStatus.paused,
-          updatedAt: _nowMs,
-        );
+        if (networkBlocksDownloads) {
+          task = task.copyWith(
+            status: DownloadStatus.waitingForWifi,
+            error: '等待 WiFi 后继续下载',
+            updatedAt: _nowMs,
+          );
+        } else {
+          if (!kIsWeb && Platform.isIOS) resumeAfterRestore.add(task.id);
+          task = task.copyWith(
+            status: DownloadStatus.paused,
+            updatedAt: _nowMs,
+          );
+        }
       }
       // A completed record whose file vanished (user cleanup, uninstall of an
       // old build, corrupt write) must not masquerade as a cache hit.
@@ -333,6 +394,10 @@ class DownloadManager extends ChangeNotifier {
       }
     }
     _initialized = true;
+    if (_allowsDownloads(_networkType) ||
+        (isCellular && allowCellularDownloads)) {
+      await _resumeWaitingForWifi();
+    }
     _notify(force: true);
     for (final id in resumeAfterRestore) {
       unawaited(resume(id));
@@ -381,12 +446,13 @@ class DownloadManager extends ChangeNotifier {
       if (existing != null) {
         if (existing.status == DownloadStatus.completed ||
             existing.status == DownloadStatus.queued ||
-            existing.status == DownloadStatus.downloading) {
+            existing.status == DownloadStatus.downloading ||
+            existing.status == DownloadStatus.waitingForWifi) {
           continue;
         }
         final requeued = existing.copyWith(
-          status: DownloadStatus.queued,
-          error: '',
+          status: _idleDownloadStatus,
+          error: networkBlocksDownloads ? '等待 WiFi 后继续下载' : '',
           updatedAt: _nowMs,
         );
         _tasks[task.id] = requeued;
@@ -394,8 +460,12 @@ class DownloadManager extends ChangeNotifier {
         added++;
         continue;
       }
-      _tasks[task.id] = task;
-      await _store.saveTask(task);
+      final queued = task.copyWith(
+        status: _idleDownloadStatus,
+        error: networkBlocksDownloads ? '等待 WiFi 后继续下载' : '',
+      );
+      _tasks[task.id] = queued;
+      await _store.saveTask(queued);
       added++;
     }
     _notify(force: true);
@@ -404,7 +474,7 @@ class DownloadManager extends ChangeNotifier {
   }
 
   void _pump() {
-    if (_disposed || !available) return;
+    if (_disposed || !available || networkBlocksDownloads) return;
     while (_running < _concurrency) {
       DownloadTask? next;
       for (final task in _tasks.values) {
@@ -514,6 +584,50 @@ class DownloadManager extends ChangeNotifier {
     }
   }
 
+  DownloadStatus get _idleDownloadStatus => networkBlocksDownloads
+      ? DownloadStatus.waitingForWifi
+      : DownloadStatus.queued;
+
+  Future<void> _waitForWifi() async {
+    for (final task in _tasks.values.toList()) {
+      if (!networkBlocksDownloads) return;
+      if (task.status != DownloadStatus.downloading &&
+          task.status != DownloadStatus.queued) {
+        continue;
+      }
+      _tokens[task.id]?.cancel();
+      final waiting = task.copyWith(
+        status: DownloadStatus.waitingForWifi,
+        error: '等待 WiFi 后继续下载',
+        updatedAt: _nowMs,
+      );
+      _tasks[task.id] = waiting;
+      if (_store.available) await _store.saveTask(waiting);
+      if (_engine case final IosBackgroundDownloadEngine ios) {
+        try {
+          await ios.pause(task.id);
+        } catch (error) {
+          debugPrint(
+              '[downloads] failed to pause iOS task for WIFI wait: $error');
+        }
+      }
+    }
+  }
+
+  Future<void> _resumeWaitingForWifi() async {
+    for (final task in _tasks.values.toList()) {
+      if (task.status != DownloadStatus.waitingForWifi) continue;
+      final queued = task.copyWith(
+        status: DownloadStatus.queued,
+        error: '',
+        updatedAt: _nowMs,
+      );
+      _tasks[task.id] = queued;
+      if (_store.available) await _store.saveTask(queued);
+    }
+    _pump();
+  }
+
   Future<void> _fail(DownloadTask task, String message) async {
     if (_disposed || _removed.contains(task.id)) return;
     final t = _tasks[task.id];
@@ -560,7 +674,8 @@ class DownloadManager extends ChangeNotifier {
       if (_engine case final IosBackgroundDownloadEngine ios) {
         await ios.pause(id);
       }
-    } else if (task.status != DownloadStatus.queued) {
+    } else if (task.status != DownloadStatus.queued &&
+        task.status != DownloadStatus.waitingForWifi) {
       return;
     }
     final paused = task.copyWith(status: DownloadStatus.paused);
@@ -577,8 +692,8 @@ class DownloadManager extends ChangeNotifier {
       return;
     }
     final queued = task.copyWith(
-      status: DownloadStatus.queued,
-      error: '',
+      status: _idleDownloadStatus,
+      error: networkBlocksDownloads ? '等待 WiFi 后继续下载' : '',
       updatedAt: _nowMs,
     );
     _tasks[id] = queued;
@@ -590,7 +705,8 @@ class DownloadManager extends ChangeNotifier {
   Future<void> pauseAll() async {
     for (final task in _tasks.values.toList()) {
       if (task.status == DownloadStatus.downloading ||
-          task.status == DownloadStatus.queued) {
+          task.status == DownloadStatus.queued ||
+          task.status == DownloadStatus.waitingForWifi) {
         await pause(task.id);
       }
     }
@@ -774,8 +890,8 @@ class DownloadManager extends ChangeNotifier {
   ///
   /// The prefix must be at least [minPartialMs] long and its `partial.m3u8`
   /// must exist — that playlist is written as segments land and is what the
-  /// player reads. Paused tasks qualify too: after an app restart a task is
-  /// paused, yet the prefix on disk is perfectly playable.
+  /// player reads. Paused and WIFI-waiting tasks qualify too: their finished
+  /// prefix is already on disk and playback itself does not consume more data.
   PartialPlayback? partialFor({
     required String sourceId,
     required String vodId,
@@ -793,6 +909,7 @@ class DownloadManager extends ChangeNotifier {
     );
     if (task == null) return null;
     if (task.status != DownloadStatus.downloading &&
+        task.status != DownloadStatus.waitingForWifi &&
         task.status != DownloadStatus.paused) {
       return null;
     }
@@ -944,6 +1061,7 @@ class DownloadManager extends ChangeNotifier {
     DownloadTask? prefix;
     for (final t in group.tasks) {
       if (t.status != DownloadStatus.downloading &&
+          t.status != DownloadStatus.waitingForWifi &&
           t.status != DownloadStatus.paused) {
         continue;
       }

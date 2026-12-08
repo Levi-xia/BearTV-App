@@ -7,6 +7,7 @@ import '../data/history_store.dart';
 import '../data/downloads/download_manager.dart';
 import '../data/settings_store.dart';
 import 'account_controller.dart';
+import 'network_monitor.dart';
 
 enum MobileTab { home, search, profile }
 
@@ -79,14 +80,18 @@ class MobileAppController extends ChangeNotifier {
     required this.history,
     required this.account,
     DownloadManager? downloads,
-  }) : downloads = downloads ?? DownloadManager() {
+    MobileNetworkMonitor? networkMonitor,
+  })  : downloads = downloads ?? DownloadManager(),
+        networkMonitor = networkMonitor ?? MobileNetworkMonitor() {
     account.addListener(_accountChanged);
+    this.networkMonitor.addListener(_networkChanged);
   }
 
   final MobileSettingsStore settings;
   final HistoryStore history;
   final CloudAccountController account;
   final DownloadManager downloads;
+  final MobileNetworkMonitor networkMonitor;
   final VodRepository vod = VodRepository();
 
   MobileTab tab = MobileTab.home;
@@ -137,6 +142,8 @@ class MobileAppController extends ChangeNotifier {
   Future<void> init() async {
     await settings.init();
     await history.init();
+    await networkMonitor.init();
+    await downloads.setNetworkType(networkMonitor.type);
     downloads.addListener(_downloadsChanged);
     await downloads.init();
     final cloudHistoryChanged = account.history.onChanged;
@@ -523,6 +530,8 @@ class MobileAppController extends ChangeNotifier {
     _filterDebounces.clear();
     account.removeListener(_accountChanged);
     account.dispose();
+    networkMonitor.removeListener(_networkChanged);
+    networkMonitor.dispose();
     downloads.removeListener(_downloadsChanged);
     downloads.dispose();
     vod.close();
@@ -533,6 +542,17 @@ class MobileAppController extends ChangeNotifier {
   void _downloadsChanged() => notifyListeners();
 
   void _accountChanged() => notifyListeners();
+
+  void _networkChanged() {
+    unawaited(
+      downloads.setNetworkType(networkMonitor.type).catchError(
+        (Object error, StackTrace stack) {
+          debugPrint('[network] failed to apply network policy: $error');
+        },
+      ),
+    );
+    notifyListeners();
+  }
 }
 
 String _preferredHistoryCover(VodItem item) => item.posterUrl.isNotEmpty

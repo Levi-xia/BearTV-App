@@ -139,6 +139,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       data?.episodeCount,
       controller?.lineIndex,
       controller?.episodeIndex,
+      controller?.cellularPlaybackConfirmationPending,
     ].join('|');
     if (signature != _structureSignature) {
       _structureSignature = signature;
@@ -298,7 +299,9 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     final raw = controller.video.raw;
     final settings = controller.app.settings;
     final playbackBusy = controller.loading || controller.changingEpisode;
-    final controlsInteractive = controlsVisible && !playbackBusy && !_isLocked;
+    final networkBlocked = controller.cellularPlaybackConfirmationPending;
+    final controlsInteractive =
+        controlsVisible && !playbackBusy && !networkBlocked && !_isLocked;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: _toggleControls,
@@ -362,7 +365,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
         _seekPreview = null;
         _resumeAfterScrub = false;
         setState(() {});
-        if (resumeAfter) unawaited(controller.video.play());
+        if (resumeAfter) unawaited(controller.resumePlayback());
       },
       onVerticalDragUpdate: (details) {
         if (_isLocked) return;
@@ -389,20 +392,6 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
             )
           else
             _PlaybackStatus(controller: controller),
-          if (playbackBusy)
-            Positioned(
-              left: 0,
-              top: 0,
-              child: SafeArea(
-                child: IconButton(
-                  tooltip: fullscreen ? '退出全屏' : '返回',
-                  onPressed: fullscreen
-                      ? () => _setFullscreen(false)
-                      : () => Navigator.of(context).pop(),
-                  icon: const Icon(Icons.arrow_back_rounded),
-                ),
-              ),
-            ),
           IgnorePointer(
             child: ColoredBox(
               color: Colors.black.withValues(alpha: 1 - _brightness),
@@ -514,6 +503,28 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
               child: SafeArea(
                 top: false,
                 child: _PlayerLockedProgress(controller: controller),
+              ),
+            ),
+          if (networkBlocked)
+            Positioned.fill(
+              child: _CellularPlaybackGate(
+                onContinue: () {
+                  unawaited(controller.continueOnlinePlayback());
+                },
+              ),
+            ),
+          if (playbackBusy || networkBlocked)
+            Positioned(
+              left: 0,
+              top: 0,
+              child: SafeArea(
+                child: IconButton(
+                  tooltip: fullscreen ? '退出全屏' : '返回',
+                  onPressed: fullscreen
+                      ? () => _setFullscreen(false)
+                      : () => Navigator.of(context).pop(),
+                  icon: const Icon(Icons.arrow_back_rounded),
+                ),
               ),
             ),
         ],
@@ -878,7 +889,11 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     if (!context.mounted || count == null) return;
     _showTopToast(
       context,
-      count > 0 ? '已加入 $count 集下载任务' : '所选剧集已在下载任务中',
+      count > 0
+          ? controller.app.downloads.networkBlocksDownloads
+              ? '已加入 $count 集下载任务，将在WIFI环境下载'
+              : '已加入 $count 集下载任务'
+          : '所选剧集已在下载任务中',
     );
   }
 
@@ -909,6 +924,9 @@ class _PlaybackStatus extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (controller.cellularPlaybackConfirmationPending) {
+      return const SizedBox.shrink();
+    }
     if (controller.loading || controller.changingEpisode) {
       return Center(
         child: Column(
@@ -945,6 +963,70 @@ class _PlaybackStatus extends StatelessWidget {
       ),
     );
   }
+}
+
+class _CellularPlaybackGate extends StatelessWidget {
+  const _CellularPlaybackGate({required this.onContinue});
+
+  final VoidCallback onContinue;
+
+  @override
+  Widget build(BuildContext context) => Material(
+        type: MaterialType.transparency,
+        child: Center(
+          child: Container(
+            margin: const EdgeInsets.symmetric(horizontal: 14),
+            padding: const EdgeInsets.fromLTRB(10, 7, 6, 7),
+            constraints: const BoxConstraints(maxWidth: 300),
+            decoration: BoxDecoration(
+              color: const Color(0xD4383B40),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: const Color(0x33FFFFFF)),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Flexible(
+                  child: Text(
+                    '当前非WIFI环境，继续播放将消耗数据流量',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: Color(0xFFE9E9E9),
+                      fontSize: 12,
+                      height: 1.35,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                TextButton(
+                  onPressed: onContinue,
+                  style: TextButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    backgroundColor: const Color(0x26FFFFFF),
+                    minimumSize: const Size(62, 32),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    visualDensity: VisualDensity.compact,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(7),
+                      side: const BorderSide(color: Color(0x3DFFFFFF)),
+                    ),
+                  ),
+                  child: const Text(
+                    '继续播放',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
 }
 
 class _SeekGesturePreview extends StatelessWidget {
@@ -3215,6 +3297,7 @@ class _DownloadSheetState extends State<_DownloadSheet> {
                               DownloadStatus.downloading =>
                                 '${(task.progress * 100).round()}%',
                               DownloadStatus.queued => '等待',
+                              DownloadStatus.waitingForWifi => '等待WIFI',
                               DownloadStatus.paused => '暂停',
                               DownloadStatus.failed => '失败',
                             };
