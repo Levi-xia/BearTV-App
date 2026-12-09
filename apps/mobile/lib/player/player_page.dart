@@ -160,17 +160,32 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   }
 
   void _showControls() {
-    if (_isLocked) return;
     controlsTimer?.cancel();
+    if (_isLocked) {
+      if (!_lockUiVisible) setState(() => _lockUiVisible = true);
+      controlsTimer = Timer(const Duration(seconds: 5), () {
+        if (mounted && _isLocked) {
+          setState(() => _lockUiVisible = false);
+        }
+      });
+      return;
+    }
     if (!controlsVisible) setState(() => controlsVisible = true);
     controlsTimer = Timer(const Duration(seconds: 5), () {
-      if (mounted) setState(() => controlsVisible = false);
+      if (mounted && !_isLocked) {
+        setState(() => controlsVisible = false);
+      }
     });
   }
 
   void _toggleControls() {
     if (_isLocked) {
-      setState(() => _lockUiVisible = !_lockUiVisible);
+      if (_lockUiVisible) {
+        controlsTimer?.cancel();
+        setState(() => _lockUiVisible = false);
+      } else {
+        _showControls();
+      }
       return;
     }
     controlsTimer?.cancel();
@@ -186,10 +201,10 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     _resumeAfterScrub = false;
     setState(() {
       _isLocked = value;
-      _lockUiVisible = value && !_fullscreen;
-      controlsVisible = !value;
+      _lockUiVisible = value;
+      if (!value) controlsVisible = true;
     });
-    if (!value) _showControls();
+    _showControls();
   }
 
   Future<void> _lockInlineOrientation() => _isTablet
