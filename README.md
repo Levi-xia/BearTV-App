@@ -110,6 +110,16 @@ Android APK，iOS 正式分发需要另行配置 Apple 签名和 TestFlight/App 
 - 使用 `sourceId::vodId` 标识资源，在 TV、Mobile 与 Web 之间保持记录兼容。
 - Mobile 使用 Android Keystore/iOS Keychain 保存会话；TV 使用设备本地存储。
 
+### 一起看
+
+- Mobile 可从当前播放内容创建房间，也可以粘贴 Web 邀请链接，或使用房间
+  ID 与邀请令牌加入。
+- Web 与 Mobile 使用同一套 BearTV Server 房间协议，可以互相创建和加入房间。
+- 支持播放、暂停、进度、倍速和选集同步，以及手动同步和断线重连。
+- 支持房内实时聊天、系统消息、成员列表、房主转让、移除成员和关闭房间。
+- 配置 `PUBLIC_WEB_URL` 后可生成可直接分享的 Web 邀请链接；未配置时仍可
+  使用房间 ID 和邀请令牌加入。
+
 ### 设置
 
 - TMDB Key 和 TMDB 反向代理。
@@ -197,9 +207,11 @@ flutter build apk --release --split-per-abi \
 | `IPTV_PLAYLIST_URL` | TV 的 IPTV M3U/M3U8 地址 | 保留应用内配置 |
 | `IPTV_PLAYLIST_NAME` | TV 的编译期直播源名称 | `默认直播源` |
 | `BEARTV_API_URL` | BearTV 后端 origin | 保留应用内配置 |
+| `PUBLIC_WEB_URL` | Web 邀请页公共 origin | 使用房间 ID 和令牌分享 |
 
-`DANMAKU_BASE_URL` 和 `DANMAKU_TOKEN` 必须同时提供。`BEARTV_API_URL` 必须只包含
-协议和域名，不能带路径、查询参数、Fragment 或用户名密码。
+`DANMAKU_BASE_URL` 和 `DANMAKU_TOKEN` 必须同时提供。`BEARTV_API_URL` 与
+`PUBLIC_WEB_URL` 必须只包含协议和域名，不能带路径、查询参数、Fragment 或
+用户名密码。
 
 `CMS_SITES_JSON` 在编译期文件中需要写成数组字符串：
 
@@ -207,7 +219,8 @@ flutter build apk --release --split-per-abi \
 {
   "CMS_SITES_JSON": "[{\"id\":\"demo\",\"name\":\"示例资源\",\"api\":\"https://example.com/api.php/provide/vod\"}]",
   "DEFAULT_SELECTED_JSON": "[\"demo\"]",
-  "BEARTV_API_URL": "https://api.example.com"
+  "BEARTV_API_URL": "https://api.example.com",
+  "PUBLIC_WEB_URL": "https://watch.example.com"
 }
 ```
 
@@ -278,7 +291,8 @@ TV 与 Mobile 的编译期配置都只在某项从未保存时作为初始默认
   "DANMAKU_NAME": "默认弹幕源",
   "IPTV_PLAYLIST_URL": "https://example.com/live.m3u",
   "IPTV_PLAYLIST_NAME": "默认直播源",
-  "BEARTV_API_URL": "https://api.example.com"
+  "BEARTV_API_URL": "https://api.example.com",
+  "PUBLIC_WEB_URL": "https://watch.example.com"
 }
 ```
 

@@ -9,6 +9,7 @@ import '../../core/theme.dart';
 import '../../core/update_controller.dart';
 import '../../data/settings_store.dart';
 import '../../widgets/secret_text_field.dart';
+import '../../widgets/app_toast.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
@@ -21,6 +22,7 @@ class _SettingsPageState extends State<SettingsPage> {
   final _tmdbKey = TextEditingController();
   final _proxyBase = TextEditingController();
   final _backend = TextEditingController();
+  final _publicWebUrl = TextEditingController();
   final _importUrl = TextEditingController();
   MobileAppController? _app;
   bool _loaded = false;
@@ -34,6 +36,7 @@ class _SettingsPageState extends State<SettingsPage> {
     _tmdbKey.text = _app!.settings.tmdbApiKey;
     _proxyBase.text = _app!.settings.proxyBase;
     _backend.text = _app!.settings.accountApiUrl;
+    _publicWebUrl.text = _app!.settings.publicWebUrl;
     _loaded = true;
   }
 
@@ -42,6 +45,7 @@ class _SettingsPageState extends State<SettingsPage> {
     _tmdbKey.dispose();
     _proxyBase.dispose();
     _backend.dispose();
+    _publicWebUrl.dispose();
     _importUrl.dispose();
     super.dispose();
   }
@@ -52,21 +56,21 @@ class _SettingsPageState extends State<SettingsPage> {
     try {
       await app.settings.setTmdbApiKey(_tmdbKey.text);
       await app.settings.setProxyBase(_proxyBase.text);
+      await app.settings.setPublicWebUrl(_publicWebUrl.text);
       final backendError = await app.account.setApiUrl(_backend.text);
       if (backendError != null) throw FormatException(backendError);
       await app.reloadAfterSettingsChanged();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('设置已保存')),
-        );
+        showAppToast(context, '设置已保存');
       }
     } catch (error) {
       if (mounted) {
-        final message =
-            error is FormatException ? error.message : error.toString();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(message)),
-        );
+        final message = error is FormatException
+            ? error.message
+            : error is ArgumentError
+                ? '${error.message ?? error}'
+                : error.toString();
+        showAppToast(context, message, error: true);
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -179,6 +183,13 @@ class _SettingsPageState extends State<SettingsPage> {
                       hint: 'https://api.example.com',
                       onChanged: (_) => setState(() {}),
                     ),
+                    const SizedBox(height: 10),
+                    SecretTextField(
+                      controller: _publicWebUrl,
+                      label: 'Web 公共地址',
+                      hint: 'https://watch.example.com',
+                      keyboardType: TextInputType.url,
+                    ),
                     if (app.account.signedIn &&
                         _backend.text.trim() != app.settings.accountApiUrl)
                       const Padding(
@@ -221,16 +232,6 @@ class _SettingsPageState extends State<SettingsPage> {
                 title: '版本更新',
                 child: _MobileUpdaterSection(),
               ),
-              const SizedBox(height: 14),
-              const _Section(
-                title: '关于',
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('熊熊TV Mobile 0.2.5'),
-                  ],
-                ),
-              ),
             ],
           ),
         ),
@@ -245,17 +246,14 @@ class _SettingsPageState extends State<SettingsPage> {
       _tmdbKey.text = app.settings.tmdbApiKey;
       _proxyBase.text = app.settings.proxyBase;
       _backend.text = app.settings.accountApiUrl;
+      _publicWebUrl.text = app.settings.publicWebUrl;
       if (mounted) {
         setState(() {});
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('已导入 $count 组配置')),
-        );
+        showAppToast(context, '已导入 $count 组配置');
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('$error')),
-        );
+        showAppToast(context, '$error', error: true);
       }
     }
   }
@@ -322,12 +320,10 @@ class _SettingsPageState extends State<SettingsPage> {
                   final normalizedId = normalizeCmsSourceId(id.text);
                   final idError = cmsSourceIdError(normalizedId);
                   if (idError != null || normalizeCmsApi(api.text) == null) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          idError ?? '请填写有效的 CMS apiv3 接口',
-                        ),
-                      ),
+                    showAppToast(
+                      context,
+                      idError ?? '请填写有效的 CMS apiv3 接口',
+                      error: true,
                     );
                     return;
                   }

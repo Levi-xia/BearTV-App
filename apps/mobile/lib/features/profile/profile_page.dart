@@ -8,8 +8,11 @@ import '../../core/mobile_scope.dart';
 import '../../core/theme.dart';
 import '../../player/player_page.dart';
 import '../../widgets/secret_text_field.dart';
+import '../../widgets/app_toast.dart';
 import '../downloads/downloads_page.dart';
 import '../settings/settings_page.dart';
+import '../watch_room/watch_room_pages.dart';
+import '../watch_room/watch_room_widgets.dart';
 
 class ProfilePage extends StatelessWidget {
   const ProfilePage({super.key});
@@ -20,7 +23,26 @@ class ProfilePage extends StatelessWidget {
     final account = app.account;
     final history = app.history.entries;
     return Scaffold(
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        title: const SizedBox.shrink(),
+        actions: [
+          IconButton(
+            tooltip: '设置',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const SettingsPage(),
+              ),
+            ),
+            icon: const Icon(Icons.settings_outlined),
+          ),
+          const SizedBox(width: 8),
+        ],
+      ),
       body: SafeArea(
+        top: false,
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 900),
@@ -39,10 +61,10 @@ class ProfilePage extends StatelessWidget {
                       onTap: () async {
                         final ok = await account.importLocalHistory();
                         if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(ok ? '本机记录已导入' : '没有可导入的记录'),
-                            ),
+                          showAppToast(
+                            context,
+                            ok ? '本机记录已导入' : '没有可导入的记录',
+                            error: !ok,
                           );
                         }
                       },
@@ -51,10 +73,15 @@ class ProfilePage extends StatelessWidget {
                   const SizedBox(height: 14),
                 ],
                 _QuickActions(
-                  onSettings: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                        builder: (_) => const SettingsPage()),
-                  ),
+                  onWatchRoom: () async {
+                    final ok = await ensureWatchRoomLogin(context, app.account);
+                    if (!ok || !context.mounted) return;
+                    await Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const WatchRoomJoinPage(),
+                      ),
+                    );
+                  },
                   onDownloads: () => Navigator.of(context).push(
                     MaterialPageRoute<void>(
                         builder: (_) => const DownloadsPage()),
@@ -352,10 +379,10 @@ Future<void> _showAccountActions(
 
 class _QuickActions extends StatelessWidget {
   const _QuickActions({
-    required this.onSettings,
+    required this.onWatchRoom,
     required this.onDownloads,
   });
-  final VoidCallback onSettings;
+  final VoidCallback onWatchRoom;
   final VoidCallback onDownloads;
 
   @override
@@ -365,15 +392,15 @@ class _QuickActions extends StatelessWidget {
             child: Card(
               clipBehavior: Clip.antiAlias,
               child: InkWell(
-                onTap: onSettings,
+                onTap: onWatchRoom,
                 child: const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 14, vertical: 16),
-                  child: Row(
+                  padding: EdgeInsets.symmetric(horizontal: 8, vertical: 16),
+                  child: Column(
                     children: [
-                      Icon(Icons.settings_outlined),
-                      SizedBox(width: 10),
+                      Icon(Icons.groups_rounded),
+                      SizedBox(height: 6),
                       Text(
-                        '设置',
+                        '一起看',
                         style: TextStyle(fontWeight: FontWeight.w700),
                       ),
                     ],
@@ -382,18 +409,18 @@ class _QuickActions extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: 8),
           Expanded(
             child: Card(
               clipBehavior: Clip.antiAlias,
               child: InkWell(
                 onTap: onDownloads,
                 child: const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 14, vertical: 16),
-                  child: Row(
+                  padding: EdgeInsets.symmetric(horizontal: 8, vertical: 16),
+                  child: Column(
                     children: [
                       Icon(Icons.download_done_outlined),
-                      SizedBox(width: 10),
+                      SizedBox(height: 6),
                       Text(
                         '下载',
                         style: TextStyle(fontWeight: FontWeight.w700),

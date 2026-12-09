@@ -27,6 +27,25 @@ void main() {
     expect(settings.accountApiUrl, 'https://api.example.com');
   });
 
+  test('public Web URL is normalized and remains cleared', () async {
+    SharedPreferences.setMockInitialValues({});
+    const build = MobileBuildConfig(
+      publicWebUrl: 'https://seed-web.example.com',
+    );
+    final settings = MobileSettingsStore(buildConfig: build);
+    await settings.init();
+    expect(settings.publicWebUrl, 'https://seed-web.example.com');
+
+    await settings.setPublicWebUrl('https://watch.example.com/');
+    expect(settings.publicWebUrl, 'https://watch.example.com');
+    await settings.setPublicWebUrl('');
+    expect(settings.publicWebUrl, isEmpty);
+
+    final restarted = MobileSettingsStore(buildConfig: build);
+    await restarted.init();
+    expect(restarted.publicWebUrl, isEmpty);
+  });
+
   test('CMS ids are unique stable keys', () {
     expect(cmsSourceIdError('demo_source-1'), isNull);
     expect(cmsSourceIdError('Demo Source'), isNotNull);
@@ -108,6 +127,7 @@ void main() {
       tmdbApiKey: 'seed-key',
       tmdbProxyBase: 'https://seed-proxy.example',
       accountApiUrl: 'https://seed-api.example',
+      publicWebUrl: 'https://seed-web.example',
       cmsSitesJson: cmsJson,
       defaultSelectedIdsJson: '["seed"]',
       danmakuBaseUrl: 'https://seed-danmaku.example',
@@ -119,6 +139,7 @@ void main() {
 
     expect(first.tmdbApiKey, 'seed-key');
     expect(first.accountApiUrl, 'https://seed-api.example');
+    expect(first.publicWebUrl, 'https://seed-web.example');
     expect(first.cmsSites.single.id, 'seed');
     expect(first.danmakuSources.single.id, 'mobile_danmaku_default');
 

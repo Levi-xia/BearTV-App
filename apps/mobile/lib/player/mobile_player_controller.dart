@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:bear_tv_core/bear_tv_core.dart';
 import 'package:flutter/foundation.dart';
@@ -19,6 +20,18 @@ class _PendingOnlineOpen {
   final bool autoplay;
   final Duration resumeAt;
   final bool allowPartial;
+}
+
+class PlaybackControlEvent {
+  const PlaybackControlEvent({
+    required this.type,
+    required this.playback,
+    this.content,
+  });
+
+  final String type;
+  final WatchRoomPlayback playback;
+  final WatchRoomContent? content;
 }
 
 class MobileVideoController extends ChangeNotifier {
@@ -153,6 +166,9 @@ class MobilePlaybackController extends ChangeNotifier {
     this.tmdbItem,
     this.cmsHit,
     this.historyEntry,
+    this.roomContent,
+    this.initialRoomPlayback,
+    this.initialRoomClockOffsetMs = 0,
     MobileVideoController? video,
     MobilePlaybackPlatform? playbackPlatform,
   })  : video = video ?? MobileVideoController(),
@@ -171,6 +187,9 @@ class MobilePlaybackController extends ChangeNotifier {
   final VodItem? tmdbItem;
   final SearchHit? cmsHit;
   final HistoryEntry? historyEntry;
+  WatchRoomContent? roomContent;
+  final WatchRoomPlayback? initialRoomPlayback;
+  final int initialRoomClockOffsetMs;
 
   final MobileVideoController video;
   final MobilePlaybackPlatform playbackPlatform;
@@ -194,6 +213,17 @@ class MobilePlaybackController extends ChangeNotifier {
   int introSec = 0;
   int endingSec = 0;
   bool _lastCompleted = false;
+  bool roomActive = false;
+  bool roomFollower = false;
+  bool _followingRoom = false;
+  bool _roomPlaybackBlocked = false;
+  int _lastRoomSeekAt = 0;
+  bool? _lastObservedPlaying;
+  int _suppressPlaybackEventsUntil = 0;
+  final StreamController<PlaybackControlEvent> _controlEvents =
+      StreamController<PlaybackControlEvent>.broadcast();
+
+  Stream<PlaybackControlEvent> get controlEvents => _controlEvents.stream;
 
   /// Mirrors TV's persistence gate: only a decoder that reached playback may
   /// write history. Exiting during resolution/open/seek must preserve the
@@ -252,6 +282,14 @@ class MobilePlaybackController extends ChangeNotifier {
     error = '';
     notifyListeners();
     try {
+      if (roomContent != null) {
+        await _startRoomContent(
+          roomContent!,
+          initialRoomPlayback,
+          clockOffsetMs: initialRoomClockOffsetMs,
+        );
+        return;
+      }
       VodDetail? resolved;
       var explicitSelection = false;
       final hit = cmsHit;
@@ -329,6 +367,88 @@ class MobilePlaybackController extends ChangeNotifier {
       loading = false;
       notifyListeners();
     }
+  }
+
+  Future<void> _startRoomContent(
+    WatchRoomContent content,
+    WatchRoomPlayback? playback, {
+    int clockOffsetMs = 0,
+  }) async {
+    CmsSite? site;
+    for (final value in app.settings.cmsSites) {
+      if (value.id == content.sourceId) {
+        site = value;
+        break;
+      }
+    }
+    if (site == null) {
+      throw FormatException('本机未配置房间资源来源：${content.sourceId}');
+    }
+    final resolved = app.downloads.snapshotFor(
+          content.sourceId,
+          content.detailId,
+        ) ??
+        await app.vod.detail(site, content.detailId);
+    if (resolved == null || resolved.firstEpisode == null) {
+      throw const FormatException('房间内容无法解析出可播放剧集');
+    }
+    detail = resolved;
+    item = _roomVodItem(resolved);
+    if (content.lineIndex < 0 ||
+        content.lineIndex >= resolved.playLines.length ||
+        content.episodeIndex < 0 ||
+        content.episodeIndex >=
+            resolved.playLines[content.lineIndex].episodes.length) {
+      throw const FormatException('房间剧集索引与当前资源不一致');
+    }
+    lineIndex = content.lineIndex;
+    episodeIndex = content.episodeIndex;
+    roomContent = content;
+    final target = playback == null
+        ? Duration.zero
+        : Duration(
+            milliseconds: (computeRoomTargetPosition(
+                      playback,
+                      DateTime.now().millisecondsSinceEpoch,
+                      clockOffsetMs: clockOffsetMs,
+                    ) *
+                    1000)
+                .round(),
+          );
+    final opened = await _openCurrent(
+      autoplay: playback?.playing ?? false,
+      resumeAtOverride: target,
+    );
+    if (!opened) {
+      loading = false;
+      notifyListeners();
+      return;
+    }
+    loading = false;
+    notifyListeners();
+    _ensurePlaybackRuntime();
+  }
+
+  VodItem _roomVodItem(VodDetail source) {
+    final existing =
+        app.history.entryForResource(source.sourceId, source.vodId)?.item;
+    if (existing != null) return existing;
+    return VodItem(
+      id: int.tryParse(source.vodId) ?? source.vodId.hashCode,
+      mediaType: 'cms:${source.sourceId}',
+      title: source.title,
+      en: '',
+      genre: source.sourceName,
+      desc: source.desc,
+      year: 0,
+      score: '—',
+      ep: source.episodeCount,
+      hd: 'HD',
+      neu: false,
+      bgUrl: source.cover,
+      cardUrl: source.cover,
+      posterUrl: source.cover,
+    );
   }
 
   void _restoreHistory({bool preserveSelection = false}) {
@@ -673,13 +793,20 @@ class MobilePlaybackController extends ChangeNotifier {
       return;
     }
     final value = this.value;
+    _observePlaybackState(value);
     if (value != null) {
       final position = value.position.inSeconds;
       final intro = introSec;
       final ending = endingSec;
-      if (skipEnabled && intro > 0 && position > 0 && position < intro) {
+      if (!roomFollower &&
+          skipEnabled &&
+          intro > 0 &&
+          position > 0 &&
+          position < intro) {
         await video.seekTo(Duration(seconds: intro));
-      } else if (!playingPartial &&
+        _emitControl('seek');
+      } else if (!roomFollower &&
+          !playingPartial &&
           skipEnabled &&
           ending > 0 &&
           value.duration.inSeconds > ending &&
@@ -704,7 +831,7 @@ class MobilePlaybackController extends ChangeNotifier {
       _lastCompleted = true;
       await saveProgress();
       await app.account.syncNow();
-      if (autoNext && hasNext) {
+      if (!roomFollower && autoNext && hasNext) {
         await selectEpisode(episodeIndex + 1);
       }
     }
@@ -904,7 +1031,225 @@ class MobilePlaybackController extends ChangeNotifier {
     }
   }
 
+  void setRoomState({required bool active, required bool follower}) {
+    if (roomActive == active && roomFollower == follower) return;
+    roomActive = active;
+    roomFollower = follower;
+    notifyListeners();
+  }
+
+  WatchRoomContent? roomContentSnapshot() {
+    final data = detail;
+    final episode = currentEpisode;
+    if (data == null || episode == null) return null;
+    return WatchRoomContent(
+      sourceId: data.sourceId,
+      sourceName: data.sourceName,
+      detailId: data.vodId,
+      title: data.title,
+      episodeLabel: episode.title,
+      lineIndex: lineIndex,
+      episodeIndex: episodeIndex,
+    );
+  }
+
+  WatchRoomPlayback roomPlaybackSnapshot() {
+    final current = value;
+    return WatchRoomPlayback(
+      playing: current?.isPlaying == true,
+      positionSeconds: (current?.position.inMilliseconds ?? 0) / 1000,
+      playbackRate: speed,
+      effectiveAt: DateTime.now().millisecondsSinceEpoch,
+    );
+  }
+
+  void _emitControl(String type) {
+    final content = roomContentSnapshot();
+    if (content == null || _controlEvents.isClosed) return;
+    _controlEvents.add(PlaybackControlEvent(
+      type: type,
+      playback: roomPlaybackSnapshot(),
+      content: type == 'change_episode' ? content : null,
+    ));
+  }
+
+  void _observePlaybackState(VideoPlayerValue? value) {
+    if (value == null || !value.isInitialized) return;
+    final previous = _lastObservedPlaying;
+    _lastObservedPlaying = value.isPlaying;
+    if (roomFollower ||
+        changingEpisode ||
+        seeking ||
+        value.isBuffering ||
+        DateTime.now().millisecondsSinceEpoch < _suppressPlaybackEventsUntil ||
+        previous == null ||
+        previous == value.isPlaying) {
+      return;
+    }
+    _emitControl(value.isPlaying ? 'play' : 'pause');
+  }
+
+  Future<void> followRoomPlayback(
+    WatchRoomPlayback playback, {
+    int clockOffsetMs = 0,
+    bool force = false,
+  }) async {
+    if (!roomFollower ||
+        !_playStarted ||
+        _followingRoom ||
+        _disposed ||
+        value?.isInitialized != true) {
+      return;
+    }
+    _followingRoom = true;
+    if (force) _roomPlaybackBlocked = false;
+    try {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final targetSeconds = computeRoomTargetPosition(
+        playback,
+        now,
+        clockOffsetMs: clockOffsetMs,
+      );
+      final durationSeconds = (value?.duration.inMilliseconds ?? 0) / 1000;
+      final clamped = durationSeconds > 0
+          ? targetSeconds.clamp(0, durationSeconds).toDouble()
+          : math.max(0, targetSeconds).toDouble();
+      final currentSeconds = (value?.position.inMilliseconds ?? 0) / 1000;
+      var drift = clamped - currentSeconds;
+      final ready = value?.isInitialized == true && value?.isBuffering != true;
+      if (shouldSeekRoom(
+        driftSeconds: drift,
+        now: now,
+        lastSeekAt: _lastRoomSeekAt,
+        ready: ready,
+        paused: !playback.playing,
+        force: force,
+      )) {
+        _lastRoomSeekAt = now;
+        await seekTo(
+          Duration(milliseconds: (clamped * 1000).round()),
+          resumeAfter: false,
+          forRoom: true,
+        );
+        drift = 0;
+      }
+      speed = playback.playbackRate;
+      final corrected = correctedRoomPlaybackRate(
+        playback: playback,
+        driftSeconds: drift,
+      );
+      final currentRate = video.raw?.value.playbackSpeed ?? speed;
+      if ((currentRate - corrected).abs() > 0.001) {
+        await video.setSpeed(corrected);
+      }
+      if (!playback.playing && value?.isPlaying == true) {
+        await video.pause();
+      } else if (playback.playing &&
+          value?.isPlaying != true &&
+          !cellularPlaybackConfirmationPending &&
+          !_roomPlaybackBlocked) {
+        try {
+          await video.play();
+        } catch (_) {
+          _roomPlaybackBlocked = true;
+          error = '点击“同步房间进度”恢复跟播';
+        }
+      }
+      notifyListeners();
+    } catch (cause) {
+      error = '跟随房间播放失败：${_brief(cause)}';
+      notifyListeners();
+    } finally {
+      _followingRoom = false;
+    }
+  }
+
+  Future<bool> switchToRoomContent(
+    WatchRoomContent content,
+    WatchRoomPlayback playback, {
+    int clockOffsetMs = 0,
+  }) async {
+    if (_disposed || (roomContent == content && detail != null)) {
+      await followRoomPlayback(
+        playback,
+        clockOffsetMs: clockOffsetMs,
+        force: true,
+      );
+      return detail != null;
+    }
+    CmsSite? site;
+    for (final value in app.settings.cmsSites) {
+      if (value.id == content.sourceId) {
+        site = value;
+        break;
+      }
+    }
+    if (site == null) {
+      error = '本机未配置房间资源来源：${content.sourceId}';
+      notifyListeners();
+      return false;
+    }
+    final selection = ++_selectionGeneration;
+    unawaited(saveProgress());
+    changingEpisode = true;
+    error = '';
+    notifyListeners();
+    try {
+      final next = app.downloads.snapshotFor(
+            content.sourceId,
+            content.detailId,
+          ) ??
+          await app.vod.detail(site, content.detailId);
+      if (next == null || next.firstEpisode == null) {
+        throw const FormatException('房间内容无法解析出可播放剧集');
+      }
+      if (selection != _selectionGeneration || _disposed) return false;
+      if (content.lineIndex < 0 ||
+          content.lineIndex >= next.playLines.length ||
+          content.episodeIndex < 0 ||
+          content.episodeIndex >=
+              next.playLines[content.lineIndex].episodes.length) {
+        throw const FormatException('房间剧集索引与当前资源不一致');
+      }
+      detail = next;
+      item = _roomVodItem(next);
+      lineIndex = content.lineIndex;
+      episodeIndex = content.episodeIndex;
+      roomContent = content;
+      final target = Duration(
+        milliseconds: (computeRoomTargetPosition(
+                  playback,
+                  DateTime.now().millisecondsSinceEpoch,
+                  clockOffsetMs: clockOffsetMs,
+                ) *
+                1000)
+            .round(),
+      );
+      final opened = await _openCurrent(
+        autoplay: playback.playing,
+        resumeAtOverride: target,
+      );
+      if (!opened || selection != _selectionGeneration || _disposed) {
+        return false;
+      }
+      loading = false;
+      _ensurePlaybackRuntime();
+      return true;
+    } catch (cause) {
+      if (!_disposed && selection == _selectionGeneration) {
+        error = '跟随房主切换内容失败：${_brief(cause)}';
+      }
+      return false;
+    } finally {
+      if (!_disposed && selection == _selectionGeneration) {
+        changingEpisode = false;
+        notifyListeners();
+      }
+    }
+  }
+
   Future<void> togglePlay() async {
+    if (roomFollower) return;
     if (cellularPlaybackConfirmationPending) {
       await continueOnlinePlayback();
       return;
@@ -928,6 +1273,7 @@ class MobilePlaybackController extends ChangeNotifier {
   }
 
   Future<void> resumePlayback() async {
+    if (roomFollower) return;
     if (cellularPlaybackConfirmationPending) {
       await continueOnlinePlayback();
       return;
@@ -945,7 +1291,12 @@ class MobilePlaybackController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> seekTo(Duration target, {bool? resumeAfter}) async {
+  Future<void> seekTo(
+    Duration target, {
+    bool? resumeAfter,
+    bool forRoom = false,
+  }) async {
+    if (roomFollower && !forRoom) return;
     if (!_playStarted || value?.isInitialized != true) return;
     if (playingPartial) {
       final targetMs = target.inMilliseconds;
@@ -977,6 +1328,7 @@ class MobilePlaybackController extends ChangeNotifier {
     error = '';
     var shouldSync = false;
     var positionMatched = false;
+    _suppressPlaybackEventsUntil = DateTime.now().millisecondsSinceEpoch + 1000;
     notifyListeners();
     try {
       if (resumeAfterSeek) await video.pause();
@@ -1007,7 +1359,9 @@ class MobilePlaybackController extends ChangeNotifier {
         error = '播放器未能定位到目标时间，请重试';
         return;
       }
-      await saveProgress();
+      if (!forRoom) {
+        await saveProgress();
+      }
       shouldSync = true;
     } catch (cause) {
       if (!_disposed && generation == _seekGeneration) {
@@ -1019,6 +1373,8 @@ class MobilePlaybackController extends ChangeNotifier {
           if (positionMatched &&
               resumeAfterSeek &&
               !cellularPlaybackConfirmationPending) {
+            _suppressPlaybackEventsUntil =
+                DateTime.now().millisecondsSinceEpoch + 500;
             await video.play();
           }
         } catch (cause) {
@@ -1029,8 +1385,9 @@ class MobilePlaybackController extends ChangeNotifier {
         }
       }
     }
-    if (shouldSync && !_disposed && generation == _seekGeneration) {
+    if (shouldSync && !forRoom && !_disposed && generation == _seekGeneration) {
       unawaited(app.account.syncNow());
+      _emitControl('seek');
     }
   }
 
@@ -1039,10 +1396,12 @@ class MobilePlaybackController extends ChangeNotifier {
       );
 
   Future<void> setSpeed(double value) async {
+    if (roomFollower) return;
     speed = value;
     await video.setSpeed(value);
     await saveProgress();
     notifyListeners();
+    _emitControl('rate_change');
   }
 
   Future<void> setAutoNext(bool value) async {
@@ -1066,6 +1425,7 @@ class MobilePlaybackController extends ChangeNotifier {
   }
 
   Future<void> selectEpisode(int index) async {
+    if (roomFollower) return;
     final d = detail;
     if (d == null ||
         lineIndex >= d.playLines.length ||
@@ -1096,9 +1456,13 @@ class MobilePlaybackController extends ChangeNotifier {
         notifyListeners();
       }
     }
+    if (!_disposed && selection == _selectionGeneration && !roomFollower) {
+      _emitControl('change_episode');
+    }
   }
 
   Future<void> selectLine(int index) async {
+    if (roomFollower) return;
     final d = detail;
     if (d == null || index < 0 || index >= d.playLines.length) return;
     if (index == lineIndex) return;
@@ -1124,9 +1488,13 @@ class MobilePlaybackController extends ChangeNotifier {
         notifyListeners();
       }
     }
+    if (!_disposed && selection == _selectionGeneration && !roomFollower) {
+      _emitControl('change_episode');
+    }
   }
 
   Future<void> playResource(ResourceOption option) async {
+    if (roomFollower) return;
     final next = option.detail;
     if (next == null || next.firstEpisode == null) return;
     final selection = ++_selectionGeneration;
@@ -1166,6 +1534,9 @@ class MobilePlaybackController extends ChangeNotifier {
         changingEpisode = false;
         notifyListeners();
       }
+    }
+    if (!_disposed && selection == _selectionGeneration && !roomFollower) {
+      _emitControl('change_episode');
     }
   }
 
@@ -1232,6 +1603,7 @@ class MobilePlaybackController extends ChangeNotifier {
     playbackPlatform.removeListener(_handlePlaybackPlatformChanged);
     playbackPlatform.dispose();
     video.dispose();
+    unawaited(_controlEvents.close());
     super.dispose();
   }
 }

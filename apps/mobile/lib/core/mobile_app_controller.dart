@@ -8,6 +8,7 @@ import '../data/downloads/download_manager.dart';
 import '../data/settings_store.dart';
 import 'account_controller.dart';
 import 'network_monitor.dart';
+import '../watch_room/watch_room_controller.dart';
 
 enum MobileTab { home, search, profile }
 
@@ -82,7 +83,8 @@ class MobileAppController extends ChangeNotifier {
     DownloadManager? downloads,
     MobileNetworkMonitor? networkMonitor,
   })  : downloads = downloads ?? DownloadManager(),
-        networkMonitor = networkMonitor ?? MobileNetworkMonitor() {
+        networkMonitor = networkMonitor ?? MobileNetworkMonitor(),
+        watchRoom = WatchRoomController(account: account, settings: settings) {
     account.addListener(_accountChanged);
     this.networkMonitor.addListener(_networkChanged);
   }
@@ -92,6 +94,7 @@ class MobileAppController extends ChangeNotifier {
   final CloudAccountController account;
   final DownloadManager downloads;
   final MobileNetworkMonitor networkMonitor;
+  final WatchRoomController watchRoom;
   final VodRepository vod = VodRepository();
 
   MobileTab tab = MobileTab.home;
@@ -514,6 +517,7 @@ class MobileAppController extends ChangeNotifier {
   Future<void> refreshAccount() async {
     downloads.handleAppForegrounded();
     await account.handleAppForegrounded();
+    await watchRoom.handleAppForegrounded();
     notifyListeners();
   }
 
@@ -529,6 +533,7 @@ class MobileAppController extends ChangeNotifier {
     }
     _filterDebounces.clear();
     account.removeListener(_accountChanged);
+    watchRoom.dispose();
     account.dispose();
     networkMonitor.removeListener(_networkChanged);
     networkMonitor.dispose();
@@ -541,7 +546,12 @@ class MobileAppController extends ChangeNotifier {
 
   void _downloadsChanged() => notifyListeners();
 
-  void _accountChanged() => notifyListeners();
+  void _accountChanged() {
+    if (!account.signedIn && watchRoom.active) {
+      unawaited(watchRoom.leave());
+    }
+    notifyListeners();
+  }
 
   void _networkChanged() {
     unawaited(

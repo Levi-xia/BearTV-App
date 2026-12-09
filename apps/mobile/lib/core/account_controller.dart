@@ -11,7 +11,8 @@ import '../data/settings_store.dart';
 enum CloudAccountStatus { signedOut, connecting, signedIn, offline }
 
 /// Owns login, the seven-day Bearer session, cloud-history mode and periodic
-/// playback synchronization. Mobile one-phase does not connect to watch rooms.
+/// playback synchronization. Watch-room HTTP calls reuse this session without
+/// exposing the token to page widgets.
 class CloudAccountController extends ChangeNotifier {
   CloudAccountController({
     required this.settings,
@@ -66,6 +67,21 @@ class CloudAccountController extends ChangeNotifier {
     );
     _api = next;
     return next;
+  }
+
+  /// Room HTTP calls reuse the active Bearer session without exposing the
+  /// session token to page widgets or room UI state.
+  WatchRoomApiClient? createWatchRoomApiClient({http.Client? client}) {
+    if (!signedIn || _token == null) return null;
+    return WatchRoomApiClient(
+      baseUrl: _client().baseUrl,
+      token: _token!,
+      client: client ?? _httpClient,
+    );
+  }
+
+  Future<void> handleWatchRoomUnauthorized() async {
+    await _expire();
   }
 
   Future<void> init() async {

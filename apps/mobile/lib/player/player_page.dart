@@ -13,6 +13,9 @@ import '../core/theme.dart';
 import '../data/danmaku.dart';
 import '../data/downloads/download_models.dart';
 import '../features/downloads/downloads_page.dart';
+import '../features/watch_room/watch_room_widgets.dart';
+import '../watch_room/watch_room_controller.dart';
+import '../widgets/app_toast.dart';
 import '../widgets/danmaku_overlay.dart';
 import 'mobile_player_controller.dart';
 import 'player_lock_policy.dart';
@@ -41,13 +44,32 @@ Future<void> openHistory(
       builder: (_) => PlayerPage(historyEntry: entry),
     ));
 
+Future<void> openRoomPlayback(
+  BuildContext context,
+  WatchRoomContent content,
+) =>
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => PlayerPage(roomContent: content),
+    ));
+
 class PlayerPage extends StatefulWidget {
-  const PlayerPage({super.key, this.tvItem, this.cmsHit, this.historyEntry})
-      : assert(tvItem != null || cmsHit != null || historyEntry != null);
+  const PlayerPage({
+    super.key,
+    this.tvItem,
+    this.cmsHit,
+    this.historyEntry,
+    this.roomContent,
+  }) : assert(
+          tvItem != null ||
+              cmsHit != null ||
+              historyEntry != null ||
+              roomContent != null,
+        );
 
   final VodItem? tvItem;
   final SearchHit? cmsHit;
   final HistoryEntry? historyEntry;
+  final WatchRoomContent? roomContent;
 
   @override
   State<PlayerPage> createState() => _PlayerPageState();
@@ -75,6 +97,16 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   String _structureSignature = '';
   bool _wasLoading = true;
   bool _wasPlayingBeforeBackground = false;
+  WatchRoomController? _watchRoom;
+  StreamSubscription<PlaybackControlEvent>? _roomControlSubscription;
+  Timer? _roomFollowTimer;
+  int _lastRoomHostAdvanceAt = 0;
+  int _lastRoomHostReanchorAt = 0;
+  double _lastRoomHostPosition = -1;
+  bool _lastRoomHostBuffering = false;
+  bool _switchingRoomContent = false;
+  int _nextRoomContentRetryAt = 0;
+  bool _lastRoomConnected = false;
 
   @override
   void didChangeDependencies() {
@@ -82,15 +114,28 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     if (playback != null) return;
     final app = MobileScope.of(context);
     _isTablet = MediaQuery.sizeOf(context).shortestSide >= 600;
+    final watchRoom = app.watchRoom;
+    _watchRoom = watchRoom;
     final value = MobilePlaybackController(
       app: app,
       tmdbItem: widget.tvItem,
       cmsHit: widget.cmsHit,
       historyEntry: widget.historyEntry,
+      roomContent: widget.roomContent,
+      initialRoomPlayback: watchRoom.state?.playback,
+      initialRoomClockOffsetMs: watchRoom.clockOffsetMs,
     );
     danmaku = MobileDanmakuController(settings: app.settings);
     playback = value;
     value.addListener(_changed);
+    watchRoom.addListener(_roomChanged);
+    _roomControlSubscription = value.controlEvents.listen(_publishRoomControl);
+    _roomFollowTimer = Timer.periodic(
+      const Duration(milliseconds: 500),
+      (_) => unawaited(_followRoomPlayback()),
+    );
+    value.setRoomState(
+        active: watchRoom.active, follower: watchRoom.isFollower);
     unawaited(value.start());
     unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
     unawaited(_lockInlineOrientation());
@@ -121,6 +166,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
 
   void _changed() {
     if (!mounted) return;
+    _trackRoomHostProgress();
     final controller = playback;
     final wasLoading = _wasLoading;
     _wasLoading = controller?.loading ?? false;
@@ -157,6 +203,213 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       _structureSignature = signature;
       setState(() {});
     }
+  }
+
+  void _roomChanged() {
+    if (!mounted) return;
+    final room = _watchRoom;
+    final controller = playback;
+    if (room == null || controller == null) return;
+    controller.setRoomState(active: room.active, follower: room.isFollower);
+    if (room.state != null) {
+      if (room.active &&
+          room.connected &&
+          !_lastRoomConnected &&
+          room.isLeader &&
+          controller.roomContentSnapshot() == room.state?.content &&
+          controller.value?.isInitialized == true) {
+        room.publishPlayback(
+          controller.value?.isPlaying == true ? 'play' : 'pause',
+          controller.roomPlaybackSnapshot(),
+        );
+        _lastRoomHostReanchorAt = DateTime.now().millisecondsSinceEpoch;
+      }
+      _lastRoomConnected = room.connected;
+    }
+    if (!room.active) {
+      _lastRoomHostAdvanceAt = 0;
+      _lastRoomHostReanchorAt = 0;
+      _lastRoomHostPosition = -1;
+      _lastRoomHostBuffering = false;
+      _lastRoomConnected = false;
+    }
+    setState(() {});
+    unawaited(_followRoomPlayback());
+  }
+
+  void _publishRoomControl(PlaybackControlEvent event) {
+    final room = _watchRoom;
+    final roomState = room?.state;
+    if (room == null ||
+        roomState == null ||
+        !room.connected ||
+        !room.isLeader) {
+      return;
+    }
+    if (event.content != null && event.type == 'change_episode') {
+      room.publishEpisode(event.content!, event.playback);
+    } else {
+      room.publishPlayback(event.type, event.playback);
+    }
+    _lastRoomHostReanchorAt = DateTime.now().millisecondsSinceEpoch;
+  }
+
+  void _trackRoomHostProgress() {
+    final room = _watchRoom;
+    final controller = playback;
+    final value = controller?.value;
+    if (room == null ||
+        !room.connected ||
+        !room.isLeader ||
+        value == null ||
+        controller?.roomContentSnapshot() != room.state?.content) {
+      _lastRoomHostAdvanceAt = 0;
+      _lastRoomHostReanchorAt = 0;
+      _lastRoomHostPosition = -1;
+      _lastRoomHostBuffering = false;
+      return;
+    }
+    final position = value.position.inMilliseconds / 1000;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final resumedFromStall = value.isPlaying &&
+        !value.isBuffering &&
+        _lastRoomHostBuffering &&
+        _lastRoomHostAdvanceAt > 0 &&
+        now - _lastRoomHostAdvanceAt > 1500;
+    if (resumedFromStall) {
+      room.publishPlayback('play', controller!.roomPlaybackSnapshot());
+      _lastRoomHostReanchorAt = now;
+    }
+    if (value.isPlaying && position != _lastRoomHostPosition) {
+      _lastRoomHostAdvanceAt = now;
+    }
+    _lastRoomHostPosition = position;
+    _lastRoomHostBuffering = value.isBuffering;
+  }
+
+  Future<void> _followRoomPlayback({bool force = false}) async {
+    final room = _watchRoom;
+    final controller = playback;
+    final roomState = room?.state;
+    if (room == null ||
+        controller == null ||
+        roomState == null ||
+        !room.connected) {
+      return;
+    }
+    if (room.isLeader) {
+      _maybeReanchorRoomHost(room, controller, roomState.playback);
+      return;
+    }
+    if (!room.isFollower ||
+        controller.loading ||
+        controller.changingEpisode ||
+        _switchingRoomContent) {
+      return;
+    }
+    if (controller.roomContentSnapshot() != roomState.content) {
+      if (DateTime.now().millisecondsSinceEpoch < _nextRoomContentRetryAt) {
+        return;
+      }
+      _switchingRoomContent = true;
+      try {
+        final switched = await controller.switchToRoomContent(
+          roomState.content,
+          roomState.playback,
+          clockOffsetMs: room.clockOffsetMs,
+        );
+        _nextRoomContentRetryAt = switched
+            ? 0
+            : DateTime.now()
+                .add(const Duration(seconds: 5))
+                .millisecondsSinceEpoch;
+      } finally {
+        _switchingRoomContent = false;
+      }
+      return;
+    }
+    await controller.followRoomPlayback(
+      roomState.playback,
+      clockOffsetMs: room.clockOffsetMs,
+      force: force,
+    );
+  }
+
+  Future<void> _manualRoomSync() async {
+    final room = _watchRoom;
+    if (room == null || !room.active) return;
+    room.manualSync();
+    if (room.isFollower) {
+      await _followRoomPlayback(force: true);
+    }
+    if (mounted) showAppToast(context, '正在同步房间进度');
+  }
+
+  void _maybeReanchorRoomHost(
+    WatchRoomController room,
+    MobilePlaybackController controller,
+    WatchRoomPlayback playback,
+  ) {
+    final value = controller.value;
+    if (value == null ||
+        !value.isInitialized ||
+        controller.roomContentSnapshot() != room.state?.content) {
+      return;
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (now - _lastRoomHostReanchorAt < 4000) return;
+    final target = computeRoomTargetPosition(
+      playback,
+      now,
+      clockOffsetMs: room.clockOffsetMs,
+    );
+    final current = value.position.inMilliseconds / 1000;
+    final stalled = value.isBuffering ||
+        isRoomHostStalled(
+          paused: !value.isPlaying,
+          lastAdvanceAt: _lastRoomHostAdvanceAt,
+          now: now,
+        );
+    if (shouldReanchorRoom(
+      driftSeconds: target - current,
+      effectiveAt: playback.effectiveAt,
+      now: now,
+      stalled: stalled,
+      clockOffsetMs: room.clockOffsetMs,
+    )) {
+      room.publishPlayback(
+        value.isPlaying ? 'play' : 'pause',
+        controller.roomPlaybackSnapshot(),
+      );
+      _lastRoomHostReanchorAt = now;
+    }
+  }
+
+  Future<void> _openRoomAction() async {
+    final app = MobileScope.of(context);
+    final room = app.watchRoom;
+    if (room.active) {
+      await showWatchRoomManagement(
+        context,
+        room,
+        fromSmallPlayer: !_fullscreen,
+      );
+      return;
+    }
+    if (!await ensureWatchRoomLogin(context, app.account) || !mounted) return;
+    final controller = playback;
+    final content = controller?.roomContentSnapshot();
+    if (controller == null || content == null) {
+      showAppToast(context, '当前内容尚未准备好，暂时无法创建房间');
+      return;
+    }
+    await showWatchRoomPanel(
+      context,
+      room,
+      createContent: content,
+      createPlayback: controller.roomPlaybackSnapshot(),
+      fromSmallPlayer: !_fullscreen,
+    );
   }
 
   void _showControls() {
@@ -241,6 +494,9 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   void dispose() {
     controlsTimer?.cancel();
     _gestureTimer?.cancel();
+    _roomFollowTimer?.cancel();
+    unawaited(_roomControlSubscription?.cancel());
+    _watchRoom?.removeListener(_roomChanged);
     WidgetsBinding.instance.removeObserver(this);
     playback?.removeListener(_changed);
     playback?.dispose();
@@ -337,17 +593,16 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       behavior: HitTestBehavior.opaque,
       onTap: _toggleControls,
       onDoubleTap: () {
-        if (_isLocked) return;
+        if (_isLocked || controller.roomFollower) return;
         unawaited(controller.togglePlay());
         _showControls();
       },
       onHorizontalDragStart: (details) {
-        if (_isLocked) return;
+        if (_isLocked || controller.roomFollower) return;
         _dragStartPosition = controller.value?.position ?? Duration.zero;
         _dragAccumulated = Duration.zero;
         _seekPreview = _dragStartPosition;
         _resumeAfterScrub = controller.value?.isPlaying == true;
-        if (_resumeAfterScrub) unawaited(controller.video.pause());
       },
       onHorizontalDragUpdate: (details) {
         if (_isLocked) return;
@@ -390,13 +645,11 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       },
       onHorizontalDragCancel: () {
         if (_isLocked) return;
-        final resumeAfter = _resumeAfterScrub;
         _dragStartPosition = null;
         _dragAccumulated = Duration.zero;
         _seekPreview = null;
         _resumeAfterScrub = false;
         setState(() {});
-        if (resumeAfter) unawaited(controller.resumePlayback());
       },
       onVerticalDragUpdate: (details) {
         if (_isLocked) return;
@@ -491,12 +744,20 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
                         onDanmakuSettings: _showDanmakuSettings,
                         onSpeedSettings: _showSpeedSettings,
                         onEpisodes: _showEpisodesSettings,
+                        onWatchRoom: () => unawaited(_openRoomAction()),
+                        onManualSync: _watchRoom?.isFollower == true
+                            ? () => unawaited(_manualRoomSync())
+                            : null,
                       )
                     : _InlineVideoControls(
                         controller: controller,
                         onBack: () => Navigator.of(context).pop(),
                         onInteract: _showControls,
                         onFullscreen: () => _setFullscreen(true),
+                        onWatchRoom: () => unawaited(_openRoomAction()),
+                        onManualSync: _watchRoom?.isFollower == true
+                            ? () => unawaited(_manualRoomSync())
+                            : null,
                       ),
               ),
             ),
@@ -536,6 +797,24 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
               child: SafeArea(
                 top: false,
                 child: _PlayerLockedProgress(controller: controller),
+              ),
+            ),
+          if (_watchRoom?.active == true)
+            Positioned.fill(
+              child: WatchRoomChatBubbles(
+                room: _watchRoom!,
+                controlsVisible: controlsVisible,
+                bottomInset: fullscreen ? 130 : 110,
+              ),
+            ),
+          if (_watchRoom?.active == true &&
+              !_isLocked &&
+              (controlsVisible || _watchRoom!.unreadCount > 0))
+            Positioned(
+              right: fullscreen ? 14 : 8,
+              bottom: fullscreen ? 74 : 54,
+              child: SafeArea(
+                child: WatchRoomChatButton(room: _watchRoom!),
               ),
             ),
           if (networkBlocked)
@@ -664,6 +943,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
                             child: _CompactAction(
                               icon: Icons.alt_route_rounded,
                               label: '线路',
+                              enabled: !controller.roomFollower,
                               onTap: () => _showLines(context),
                             ),
                           ),
@@ -671,6 +951,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
                             child: _CompactAction(
                               icon: Icons.swap_horiz_rounded,
                               label: '换源',
+                              enabled: !controller.roomFollower,
                               onTap: () => _showResources(context),
                             ),
                           ),
@@ -678,6 +959,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
                             child: _CompactAction(
                               icon: Icons.tune_rounded,
                               label: '设置',
+                              enabled: !controller.roomFollower,
                               onTap: () => _showPlaybackSettings(context),
                             ),
                           ),
@@ -716,7 +998,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
                                     index,
                                   ),
                                   selected: selected,
-                                  enabled: true,
+                                  enabled: !controller.roomFollower,
                                   onTap: () => controller.selectEpisode(index),
                                 );
                               },
@@ -920,7 +1202,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       ),
     );
     if (!context.mounted || count == null) return;
-    _showTopToast(
+    showAppToast(
       context,
       count > 0
           ? controller.app.downloads.networkBlocksDownloads
@@ -1241,7 +1523,7 @@ class _PictureInPictureButton extends StatelessWidget {
         onPressed: () async {
           final opened = await controller.enterPictureInPicture();
           if (!opened && context.mounted) {
-            _showTopToast(context, '当前设备或系统设置不支持画中画');
+            showAppToast(context, '当前设备或系统设置不支持画中画');
           }
         },
         icon: Icon(
@@ -1410,12 +1692,16 @@ class _InlineVideoControls extends StatelessWidget {
     required this.onBack,
     required this.onInteract,
     required this.onFullscreen,
+    required this.onWatchRoom,
+    this.onManualSync,
   });
 
   final MobilePlaybackController controller;
   final VoidCallback onBack;
   final VoidCallback onInteract;
   final VoidCallback onFullscreen;
+  final VoidCallback onWatchRoom;
+  final VoidCallback? onManualSync;
 
   @override
   Widget build(BuildContext context) {
@@ -1461,8 +1747,25 @@ class _InlineVideoControls extends StatelessWidget {
                       ),
                     ),
                   ),
+                  if (controller.roomActive)
+                    _RoomRoleBadge(follower: controller.roomFollower),
                   if (controller.playbackPlatform.supportsPictureInPicture)
                     _PictureInPictureButton(controller: controller),
+                  IconButton(
+                    tooltip: controller.roomActive ? '房间管理' : '一起看',
+                    onPressed: onWatchRoom,
+                    icon: Icon(
+                      controller.roomActive
+                          ? Icons.groups_2_rounded
+                          : Icons.groups_rounded,
+                    ),
+                  ),
+                  if (onManualSync != null)
+                    IconButton(
+                      tooltip: '同步房间进度',
+                      onPressed: onManualSync,
+                      icon: const Icon(Icons.sync_rounded),
+                    ),
                   _PlaybackCacheBadge(controller: controller),
                 ],
               ),
@@ -1474,10 +1777,12 @@ class _InlineVideoControls extends StatelessWidget {
                   foregroundColor: Colors.white,
                 ),
                 iconSize: 32,
-                onPressed: () {
-                  onInteract();
-                  unawaited(controller.togglePlay());
-                },
+                onPressed: controller.roomFollower
+                    ? null
+                    : () {
+                        onInteract();
+                        unawaited(controller.togglePlay());
+                      },
                 icon: Icon(
                   value?.isPlaying == true
                       ? Icons.pause_rounded
@@ -1533,6 +1838,8 @@ class _FullscreenControls extends StatelessWidget {
     required this.onDanmakuSettings,
     required this.onSpeedSettings,
     required this.onEpisodes,
+    required this.onWatchRoom,
+    this.onManualSync,
   });
 
   final MobilePlaybackController controller;
@@ -1541,6 +1848,8 @@ class _FullscreenControls extends StatelessWidget {
   final VoidCallback onDanmakuSettings;
   final VoidCallback onSpeedSettings;
   final VoidCallback onEpisodes;
+  final VoidCallback onWatchRoom;
+  final VoidCallback? onManualSync;
 
   @override
   Widget build(BuildContext context) {
@@ -1587,6 +1896,8 @@ class _FullscreenControls extends StatelessWidget {
                       ),
                     ),
                   ),
+                  if (controller.roomActive)
+                    _RoomRoleBadge(follower: controller.roomFollower),
                   if (controller.playbackPlatform.supportsPictureInPicture)
                     _PictureInPictureButton(controller: controller),
                   _PlaybackCacheBadge(controller: controller),
@@ -1632,15 +1943,17 @@ class _FullscreenControls extends StatelessWidget {
                             : Icons.play_arrow_rounded,
                         label: value?.isPlaying == true ? '暂停' : '播放',
                         onTap: () {
-                          onInteract();
-                          unawaited(controller.togglePlay());
+                          if (!controller.roomFollower) {
+                            onInteract();
+                            unawaited(controller.togglePlay());
+                          }
                         },
                       ),
                       const SizedBox(width: 4),
                       _HorizontalControl(
                         icon: Icons.skip_next_rounded,
                         label: '下一集',
-                        onTap: controller.hasNext
+                        onTap: controller.hasNext && !controller.roomFollower
                             ? () => unawaited(
                                   controller.selectEpisode(
                                     controller.episodeIndex + 1,
@@ -1649,6 +1962,20 @@ class _FullscreenControls extends StatelessWidget {
                             : null,
                       ),
                       const Spacer(),
+                      _HorizontalControl(
+                        icon: Icons.groups_rounded,
+                        label: controller.roomActive ? '房间管理' : '一起看',
+                        onTap: onWatchRoom,
+                      ),
+                      if (onManualSync != null) ...[
+                        const SizedBox(width: 4),
+                        _HorizontalControl(
+                          icon: Icons.sync_rounded,
+                          label: '同步房间进度',
+                          onTap: onManualSync,
+                        ),
+                      ],
+                      const SizedBox(width: 4),
                       _HorizontalControl(
                         icon: controller.app.settings.danmakuEnabled
                             ? Icons.subtitles_rounded
@@ -1662,13 +1989,13 @@ class _FullscreenControls extends StatelessWidget {
                         label: controller.speed == 1
                             ? '倍速'
                             : '${_trimRate(controller.speed)}x',
-                        onTap: onSpeedSettings,
+                        onTap: controller.roomFollower ? null : onSpeedSettings,
                       ),
                       const SizedBox(width: 4),
                       _HorizontalControl(
                         icon: Icons.format_list_numbered_rounded,
                         label: '选集',
-                        onTap: onEpisodes,
+                        onTap: controller.roomFollower ? null : onEpisodes,
                       ),
                     ],
                   ),
@@ -1716,6 +2043,33 @@ class _HorizontalControl extends StatelessWidget {
       );
 }
 
+class _RoomRoleBadge extends StatelessWidget {
+  const _RoomRoleBadge({required this.follower});
+
+  final bool follower;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsets.only(right: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+        decoration: BoxDecoration(
+          color: follower
+              ? Colors.black.withValues(alpha: .45)
+              : AppColors.accent.withValues(alpha: .9),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: const Color(0x33FFFFFF)),
+        ),
+        child: Text(
+          follower ? '跟随' : '房主',
+          style: TextStyle(
+            color: follower ? AppColors.textDim : AppColors.focusInk,
+            fontSize: 11,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      );
+}
+
 class _PlayerSeekBar extends StatefulWidget {
   const _PlayerSeekBar({
     required this.controller,
@@ -1747,6 +2101,7 @@ class _PlayerSeekBarState extends State<_PlayerSeekBar> {
             ? widget.controller.seekTarget
             : value?.position ?? Duration.zero);
     final maxMilliseconds = duration.inMilliseconds;
+    final canSeek = maxMilliseconds > 0 && !widget.controller.roomFollower;
     final valueMilliseconds = maxMilliseconds <= 0
         ? 0.0
         : current.inMilliseconds.clamp(0, maxMilliseconds).toDouble();
@@ -1828,22 +2183,19 @@ class _PlayerSeekBarState extends State<_PlayerSeekBar> {
                   child: Slider(
                     value: valueMilliseconds,
                     max: maxMilliseconds <= 0 ? 1 : maxMilliseconds.toDouble(),
-                    onChangeStart: maxMilliseconds <= 0
+                    onChangeStart: !canSeek
                         ? null
                         : (value) {
                             widget.onInteract();
                             _dragGeneration++;
                             _resumeAfterScrub =
                                 widget.controller.value?.isPlaying == true;
-                            if (_resumeAfterScrub) {
-                              unawaited(widget.controller.video.pause());
-                            }
                             setState(() {
                               _dragPosition =
                                   Duration(milliseconds: value.round());
                             });
                           },
-                    onChanged: maxMilliseconds <= 0
+                    onChanged: !canSeek
                         ? null
                         : (value) {
                             setState(() {
@@ -1851,7 +2203,7 @@ class _PlayerSeekBarState extends State<_PlayerSeekBar> {
                                   Duration(milliseconds: value.round());
                             });
                           },
-                    onChangeEnd: maxMilliseconds <= 0
+                    onChangeEnd: !canSeek
                         ? null
                         : (value) {
                             final generation = ++_dragGeneration;
@@ -1977,21 +2329,27 @@ class _CompactAction extends StatelessWidget {
     required this.label,
     required this.onTap,
     this.highlighted = false,
+    this.enabled = true,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback onTap;
   final bool highlighted;
+  final bool enabled;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-        button: true,
-        label: label,
-        child: Center(
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(13),
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: label,
+      child: Center(
+        child: InkWell(
+          onTap: enabled ? onTap : null,
+          borderRadius: BorderRadius.circular(13),
+          child: Opacity(
+            opacity: enabled ? 1 : .45,
             child: Container(
               height: 40,
               padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -2032,7 +2390,9 @@ class _CompactAction extends StatelessWidget {
             ),
           ),
         ),
-      );
+      ),
+    );
+  }
 }
 
 class _ExpandableSynopsis extends StatefulWidget {
@@ -2195,84 +2555,6 @@ String _playerTime(Duration value) {
 String _trimRate(double value) => value == value.roundToDouble()
     ? '${value.toInt()}'
     : value.toStringAsFixed(2).replaceFirst(RegExp(r'0$'), '');
-
-void _showTopToast(
-  BuildContext context,
-  String message, {
-  bool error = false,
-}) {
-  final overlay = Overlay.maybeOf(context, rootOverlay: true);
-  if (overlay == null) return;
-  late final OverlayEntry entry;
-  entry = OverlayEntry(
-    builder: (toastContext) => Positioned(
-      left: 16,
-      right: 16,
-      top: 0,
-      child: SafeArea(
-        bottom: false,
-        child: IgnorePointer(
-          child: Align(
-            alignment: Alignment.topCenter,
-            child: TweenAnimationBuilder<double>(
-              duration: const Duration(milliseconds: 180),
-              curve: Curves.easeOutCubic,
-              tween: Tween(begin: 0, end: 1),
-              builder: (context, value, child) => Opacity(
-                opacity: value,
-                child: Transform.translate(
-                  offset: Offset(0, -10 * (1 - value)),
-                  child: child,
-                ),
-              ),
-              child: Material(
-                elevation: 12,
-                color: const Color(0xF20B1020),
-                shadowColor: Colors.black,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  side: BorderSide(
-                    color: error
-                        ? const Color(0x66FF6B6B)
-                        : const Color(0x6648E08A),
-                  ),
-                ),
-                child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        error
-                            ? Icons.error_outline_rounded
-                            : Icons.check_circle_rounded,
-                        color: error ? const Color(0xFFFF8B8B) : AppColors.live,
-                        size: 20,
-                      ),
-                      const SizedBox(width: 9),
-                      Flexible(
-                        child: Text(
-                          message,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
-  overlay.insert(entry);
-  Timer(const Duration(seconds: 2), () {
-    if (entry.mounted) entry.remove();
-  });
-}
 
 class _PlaybackSettingsSheet extends StatelessWidget {
   const _PlaybackSettingsSheet({required this.controller});
@@ -3428,7 +3710,7 @@ class _DownloadSheetState extends State<_DownloadSheet> {
     } catch (_) {
       if (!mounted) return;
       setState(() => submitting = false);
-      _showTopToast(
+      showAppToast(
         context,
         '下载任务创建失败，请检查网络或存储',
         error: true,

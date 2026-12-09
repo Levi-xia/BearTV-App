@@ -44,6 +44,7 @@ class MobileBuildConfig {
     this.tmdbApiKey = '',
     this.tmdbProxyBase = '',
     this.accountApiUrl = '',
+    this.publicWebUrl = '',
     this.cmsSitesJson = '',
     this.defaultSelectedIdsJson = '',
     this.danmakuBaseUrl = '',
@@ -55,6 +56,7 @@ class MobileBuildConfig {
     tmdbApiKey: String.fromEnvironment('TMDB_API_KEY'),
     tmdbProxyBase: String.fromEnvironment('TMDB_PROXY_BASE'),
     accountApiUrl: String.fromEnvironment('BEARTV_API_URL'),
+    publicWebUrl: String.fromEnvironment('PUBLIC_WEB_URL'),
     cmsSitesJson: String.fromEnvironment('CMS_SITES_JSON'),
     defaultSelectedIdsJson: String.fromEnvironment('DEFAULT_SELECTED_JSON'),
     danmakuBaseUrl: String.fromEnvironment('DANMAKU_BASE_URL'),
@@ -65,6 +67,7 @@ class MobileBuildConfig {
   final String tmdbApiKey;
   final String tmdbProxyBase;
   final String accountApiUrl;
+  final String publicWebUrl;
   final String cmsSitesJson;
   final String defaultSelectedIdsJson;
   final String danmakuBaseUrl;
@@ -89,6 +92,7 @@ class MobileSettingsStore {
   static const _kSelectedIds = 'selectedSourceIds';
   static const _kSearchHistory = 'searchHistory';
   static const _kAccountApiUrl = 'accountApiUrl';
+  static const _kPublicWebUrl = 'publicWebUrl';
   static const _kAccountToken = 'accountSessionToken';
   static const _kAccountExpiresAt = 'accountSessionExpiresAt';
   static const _kAccountSessionId = 'accountSessionId';
@@ -122,6 +126,7 @@ class MobileSettingsStore {
     await _seedOnce(_kApiKey, buildConfig.tmdbApiKey.trim());
     await _seedOnce(_kProxyBase, buildConfig.tmdbProxyBase.trim());
     await _seedOnce(_kAccountApiUrl, buildConfig.accountApiUrl.trim());
+    await _seedOnce(_kPublicWebUrl, buildConfig.publicWebUrl.trim());
 
     final buildCms = buildConfig.cmsSitesJson.trim();
     if (buildCms.isNotEmpty && !_p.containsKey(_kCmsSites)) {
@@ -285,6 +290,31 @@ class MobileSettingsStore {
 
   Future<void> setAccountApiUrl(String value) =>
       _p.setString(_kAccountApiUrl, value.trim());
+
+  String get publicWebUrl {
+    final raw = _p.getString(_kPublicWebUrl)?.trim() ?? '';
+    if (raw.isEmpty) return '';
+    final uri = Uri.tryParse(raw);
+    if (uri == null ||
+        uri.host.isEmpty ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        (uri.path.isNotEmpty && uri.path != '/') ||
+        uri.hasQuery ||
+        uri.hasFragment ||
+        uri.userInfo.isNotEmpty) {
+      return raw;
+    }
+    return uri.origin;
+  }
+
+  Future<void> setPublicWebUrl(String value) async {
+    final raw = value.trim();
+    if (raw.isEmpty) {
+      await _p.setString(_kPublicWebUrl, '');
+      return;
+    }
+    await _p.setString(_kPublicWebUrl, normalizeCloudApiUrl(raw));
+  }
 
   String get accountSessionToken => _sessionToken?.trim() ?? '';
   int get accountSessionExpiresAt =>
@@ -453,8 +483,10 @@ class MobileSettingsStore {
     final apiKey = text('TMDB_API_KEY');
     final proxy = text('TMDB_PROXY_BASE');
     final accountUrl = text('BEARTV_API_URL');
+    final publicWebUrl = text('PUBLIC_WEB_URL');
     if (proxy != null) _requireHttpUrl(proxy, 'TMDB_PROXY_BASE');
     if (accountUrl != null) _requireOrigin(accountUrl, 'BEARTV_API_URL');
+    if (publicWebUrl != null) _requireOrigin(publicWebUrl, 'PUBLIC_WEB_URL');
 
     List<CmsSite>? sites;
     List<String>? selected;
@@ -496,6 +528,10 @@ class MobileSettingsStore {
     }
     if (accountUrl != null) {
       await setAccountApiUrl(accountUrl);
+      changed++;
+    }
+    if (publicWebUrl != null) {
+      await setPublicWebUrl(publicWebUrl);
       changed++;
     }
     if (sites != null && selected != null) {

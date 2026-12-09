@@ -10,3 +10,6 @@ export 'src/tmdb/tmdb_mappers.dart';
 export 'src/tmdb/tmdb_repository.dart';
 export 'src/vod/cms_client.dart';
 export 'src/vod/vod_repository.dart';
+export 'src/watch_room/api_client.dart';
+export 'src/watch_room/models.dart';
+export 'src/watch_room/sync_policy.dart';

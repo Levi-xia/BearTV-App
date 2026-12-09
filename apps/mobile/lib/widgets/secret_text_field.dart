@@ -7,6 +7,7 @@ class SecretTextField extends StatefulWidget {
     required this.label,
     this.hint,
     this.enabled = true,
+    this.keyboardType,
     this.onSubmitted,
     this.onChanged,
   });
@@ -15,6 +16,7 @@ class SecretTextField extends StatefulWidget {
   final String label;
   final String? hint;
   final bool enabled;
+  final TextInputType? keyboardType;
   final ValueChanged<String>? onSubmitted;
   final ValueChanged<String>? onChanged;
 
@@ -29,6 +31,7 @@ class _SecretTextFieldState extends State<SecretTextField> {
   Widget build(BuildContext context) => TextField(
         controller: widget.controller,
         enabled: widget.enabled,
+        keyboardType: widget.keyboardType,
         obscureText: !_visible,
         autocorrect: false,
         enableSuggestions: false,

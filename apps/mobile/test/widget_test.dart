@@ -69,8 +69,9 @@ void main() {
     await tester.tap(find.text('我的'));
     await tester.pumpAndSettle();
     expect(find.text('最近播放'), findsOneWidget);
+    expect(find.text('一起看'), findsOneWidget);
 
-    await tester.tap(find.text('设置'));
+    await tester.tap(find.byTooltip('设置'));
     await tester.pumpAndSettle();
     expect(find.text('TMDB'), findsOneWidget);
     expect(find.text('配置导入'), findsOneWidget);
