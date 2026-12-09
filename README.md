@@ -9,7 +9,7 @@
 | 项目 | 定位 |
 | --- | --- |
 | [BearTv-App](https://github.com/Levi-xia/BearTV-App) | 当前仓库。Android TV、Android 手机/平板和 iOS/iPadOS 客户端，共享 CMS、播放器与账号能力 |
-| [BearTv-Web](https://github.com/Levi-xia/BearTv-Web) | 浏览器端，提供搜索、播放、弹幕、播放记录和一起看；目前处于开源准备阶段 |
+| [BearTv-Web](https://github.com/Levi-xia/BearTv-Web) | 浏览器端影视应用，提供多源搜索、播放、弹幕、本地与云端播放记录和一起看 |
 | [BearTv-Server](https://github.com/Levi-xia/BearTV-Server) | 统一后端，提供 7 天登录会话、云端播放记录和一起看房间 |
 
 App 与 Web 是相互独立的客户端，都可以连接同一套 BearTv-Server。三端通过统一的
