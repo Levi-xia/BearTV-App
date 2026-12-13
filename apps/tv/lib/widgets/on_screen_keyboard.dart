@@ -8,7 +8,7 @@ import 'focusable.dart';
 
 /// Shows a text-entry modal and returns the entered text (or null if cancelled).
 ///
-/// Which modal depends on the "搜索输入法/系统输入法" setting:
+/// Which modal depends on the global "输入法配置" system-IME setting:
 /// - ON  → a native [EditableText] that pops the device's own keyboard, so users
 ///   can type with the IME they already know (incl. 中文).
 /// - OFF → a D-pad-friendly on-screen keyboard, since a focused EditableText on

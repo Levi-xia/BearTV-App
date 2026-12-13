@@ -10,6 +10,7 @@ import '../core/app_scope.dart';
 import '../core/theme.dart';
 import 'focus_fx.dart';
 import 'focusable.dart';
+import 'on_screen_keyboard.dart';
 
 Future<void> showAccountEntry(BuildContext context) async {
   final app = AppScope.read(context);
@@ -203,6 +204,35 @@ class _CloudLoginPanelState extends State<_CloudLoginPanel> {
   String _error = '';
   bool _busy = false;
 
+  Future<void> _editUsername() async {
+    final value = await showOnScreenKeyboard(
+      context,
+      title: '输入用户名',
+      initial: _username,
+      hint: '请输入 BearTV 用户名',
+    );
+    if (!mounted || value == null) return;
+    setState(() {
+      _username = value.trim();
+      _error = '';
+    });
+  }
+
+  Future<void> _editPassword() async {
+    final value = await showOnScreenKeyboard(
+      context,
+      title: '输入密码',
+      initial: _password,
+      obscure: true,
+      hint: '密码只用于本次登录验证，不会保存在本机',
+    );
+    if (!mounted || value == null) return;
+    setState(() {
+      _password = value;
+      _error = '';
+    });
+  }
+
   Future<void> _submit() async {
     if (_busy) return;
     if (_username.trim().isEmpty || _password.isEmpty) {
@@ -252,7 +282,7 @@ class _CloudLoginPanelState extends State<_CloudLoginPanel> {
             ),
             const SizedBox(height: 8),
             const Text(
-              '登录失败会保留当前输入，可直接修改后重试。',
+              '输入框会跟随设置中的输入法配置；登录失败会保留当前输入，可直接修改后重试。',
               style: TextStyle(
                 fontSize: 15,
                 color: AppColors.textDim,
@@ -262,20 +292,22 @@ class _CloudLoginPanelState extends State<_CloudLoginPanel> {
             const SizedBox(height: 22),
             const _FieldLabel('用户名'),
             const SizedBox(height: 8),
-            DirectInputField(
+            _AccountCredentialField(
+              value: _username,
               hint: '点击输入用户名',
               autofocus: true,
               enabled: !_busy,
-              onChanged: (value) => setState(() => _username = value.trim()),
+              onPressed: () => unawaited(_editUsername()),
             ),
             const SizedBox(height: 16),
             const _FieldLabel('密码'),
             const SizedBox(height: 8),
-            DirectInputField(
+            _AccountCredentialField(
+              value: _password,
               hint: '点击输入密码',
               obscure: true,
               enabled: !_busy,
-              onChanged: (value) => setState(() => _password = value),
+              onPressed: () => unawaited(_editPassword()),
             ),
             if (detail.isNotEmpty) ...[
               const SizedBox(height: 16),
@@ -306,6 +338,76 @@ class _CloudLoginPanelState extends State<_CloudLoginPanel> {
                 ),
               ],
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AccountCredentialField extends StatelessWidget {
+  const _AccountCredentialField({
+    required this.value,
+    required this.hint,
+    required this.enabled,
+    required this.onPressed,
+    this.obscure = false,
+    this.autofocus = false,
+  });
+
+  final String value;
+  final String hint;
+  final bool enabled;
+  final VoidCallback onPressed;
+  final bool obscure;
+  final bool autofocus;
+
+  @override
+  Widget build(BuildContext context) {
+    final display =
+        value.isEmpty ? hint : (obscure ? '•' * value.length : value);
+    return Focusable(
+      autofocus: autofocus,
+      onPressed: enabled ? onPressed : () {},
+      ensureVisibleAlignment: 0.5,
+      builder: (context, focused) => Container(
+        height: 58,
+        width: double.infinity,
+        alignment: Alignment.centerLeft,
+        padding: const EdgeInsets.symmetric(horizontal: 18),
+        decoration: BoxDecoration(
+          color: const Color(0x14FFFFFF),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: focused ? AppColors.accent : AppColors.glassBorder,
+            width: focused ? 2 : 1,
+          ),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                display,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 18,
+                  color: value.isEmpty ? AppColors.textDim : AppColors.text,
+                  fontFamilyFallback: kFontFallback,
+                ),
+              ),
+            ),
+            if (enabled) ...[
+              const SizedBox(width: 12),
+              Text(
+                '修改',
+                style: TextStyle(
+                  fontSize: 15,
+                  color: focused ? AppColors.accent : AppColors.textDim,
+                  fontFamilyFallback: kFontFallback,
+                ),
+              ),
+            ],
           ],
         ),
       ),

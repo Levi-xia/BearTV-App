@@ -227,10 +227,10 @@ class SettingsStore {
 
   // --- Search input method --------------------------------------------------
 
-  /// Whether the search page uses the device's system IME (a native input +
-  /// on-screen system keyboard) instead of the built-in offline pinyin
-  /// keyboard. Defaults to `true`: most boxes ship a usable IME and it lets
-  /// users type with whatever input method they already know.
+  /// Whether text-entry dialogs and the search page use the device's system
+  /// IME instead of the built-in offline pinyin keyboard. Defaults to `true`:
+  /// most boxes ship a usable IME and it lets users type with whatever input
+  /// method they already know.
   bool get searchUseSystemIme {
     final v = _store.getString(_kSystemIme);
     if (v == null) return true;

@@ -10,7 +10,7 @@ import '../data/settings_store.dart';
 
 enum CloudAccountStatus { signedOut, connecting, signedIn, offline }
 
-/// Owns login, the seven-day Bearer session, cloud-history mode and periodic
+/// Owns login, the fifteen-day Bearer session, cloud-history mode and periodic
 /// playback synchronization. Watch-room HTTP calls reuse this session without
 /// exposing the token to page widgets.
 class CloudAccountController extends ChangeNotifier {

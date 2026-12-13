@@ -361,7 +361,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               _sectionCard(
                                 title: '输入法配置',
                                 subtitle:
-                                    '开启后使用设备自带输入法：搜索页为原生输入框，选中后按「确定」呼出系统键盘（可用你熟悉的中文输入）。关闭则使用内置离线拼音键盘。',
+                                    '开启后搜索和登录使用设备自带输入法：选中输入框后按「确定」呼出系统键盘。关闭则使用内置离线拼音键盘。',
                                 child: const _SearchImeSection(),
                               ),
                               const SizedBox(height: 22),

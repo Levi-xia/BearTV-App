@@ -628,8 +628,8 @@ class AppController extends ChangeNotifier {
 
   // --- Search input method --------------------------------------------------
 
-  /// Whether the search page uses the system IME (native input + system
-  /// keyboard) vs. the built-in offline pinyin keyboard.
+  /// Whether search and shared text-entry dialogs use the system IME (native
+  /// input + system keyboard) vs. the built-in offline pinyin keyboard.
   bool get searchUseSystemIme => settings.searchUseSystemIme;
 
   Future<void> setSearchUseSystemIme(bool v) async {
