@@ -23,8 +23,9 @@ Future<String?> showOnScreenKeyboard(
   bool obscure = false,
   String hint = '',
   String confirmLabel = '完成',
+  bool? useSystemIme,
 }) {
-  final systemIme = AppScope.read(context).searchUseSystemIme;
+  final systemIme = useSystemIme ?? AppScope.read(context).searchUseSystemIme;
   return showDialog<String>(
     context: context,
     barrierColor: const Color(0xCC03060E),
@@ -196,41 +197,44 @@ class _NativeInputDialogState extends State<_NativeInputDialog>
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && _editing) _endEdit();
       },
-      child: _card(
-        width: 720,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _title(widget.title),
-            const SizedBox(height: 16),
-            _editing ? _field() : _fauxBox(),
-            if (widget.hint.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Text(widget.hint,
-                  style: const TextStyle(
-                      fontSize: 14,
-                      color: AppColors.textDim,
-                      fontFamilyFallback: kFontFallback)),
-            ],
-            const SizedBox(height: 22),
-            Row(
-              children: [
-                Expanded(
-                    child: _OskKey(
-                        label: '取消',
-                        wide: true,
-                        onPressed: () => Navigator.of(context).pop())),
-                const SizedBox(width: 12),
-                Expanded(
-                    child: _OskKey(
-                        label: widget.confirmLabel,
-                        wide: true,
-                        primary: true,
-                        onPressed: _done)),
+      child: FocusScope(
+        autofocus: true,
+        child: _card(
+          width: 720,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _title(widget.title),
+              const SizedBox(height: 16),
+              _editing ? _field() : _fauxBox(),
+              if (widget.hint.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(widget.hint,
+                    style: const TextStyle(
+                        fontSize: 14,
+                        color: AppColors.textDim,
+                        fontFamilyFallback: kFontFallback)),
               ],
-            ),
-          ],
+              const SizedBox(height: 22),
+              Row(
+                children: [
+                  Expanded(
+                      child: _OskKey(
+                          label: '取消',
+                          wide: true,
+                          onPressed: () => Navigator.of(context).pop())),
+                  const SizedBox(width: 12),
+                  Expanded(
+                      child: _OskKey(
+                          label: widget.confirmLabel,
+                          wide: true,
+                          primary: true,
+                          onPressed: _done)),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -365,80 +369,83 @@ class _OskDialogState extends State<_OskDialog> {
     final display = _text.isEmpty
         ? widget.hint
         : (widget.obscure ? '•' * _text.length : _text);
-    return _card(
-      width: 900,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _title(widget.title),
-          const SizedBox(height: 16),
-          Container(
-            height: 58,
-            width: double.infinity,
-            alignment: Alignment.centerLeft,
-            padding: const EdgeInsets.symmetric(horizontal: 18),
-            decoration: BoxDecoration(
-              color: AppColors.glass,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: AppColors.glassBorder),
-            ),
-            child: Text(
-              display,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 20,
-                color: _text.isEmpty ? AppColors.textDim : AppColors.text,
-                fontFamilyFallback: kFontFallback,
+    return FocusScope(
+      autofocus: true,
+      child: _card(
+        width: 900,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _title(widget.title),
+            const SizedBox(height: 16),
+            Container(
+              height: 58,
+              width: double.infinity,
+              alignment: Alignment.centerLeft,
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              decoration: BoxDecoration(
+                color: AppColors.glass,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppColors.glassBorder),
+              ),
+              child: Text(
+                display,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 20,
+                  color: _text.isEmpty ? AppColors.textDim : AppColors.text,
+                  fontFamilyFallback: kFontFallback,
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 18),
-          _charRow(_rows[0], autofocusChar: '1'),
-          _charRow(_rows[1]),
-          _charRow(_rows[2]),
-          _charRow(_rows[3]),
-          _charRow(_symbols),
-          const SizedBox(height: 4),
-          // Actions on a single horizontal row (equal-width, never stacked).
-          Row(
-            children: [
-              Expanded(
-                  child: _OskKey(
-                      label: _shift ? '⇧ 大写' : '⇧ 小写',
-                      wide: true,
-                      onPressed: () => setState(() => _shift = !_shift))),
-              const SizedBox(width: 10),
-              Expanded(
-                  child: _OskKey(
-                      label: '空格', wide: true, onPressed: () => _type(' '))),
-              const SizedBox(width: 10),
-              Expanded(
-                  child: _OskKey(
-                      label: '⌫ 退格', wide: true, onPressed: _backspace)),
-              const SizedBox(width: 10),
-              Expanded(
-                  child: _OskKey(
-                      label: '清空',
-                      wide: true,
-                      onPressed: () => setState(() => _text = ''))),
-              const SizedBox(width: 10),
-              Expanded(
-                  child: _OskKey(
-                      label: '取消',
-                      wide: true,
-                      onPressed: () => Navigator.of(context).pop())),
-              const SizedBox(width: 10),
-              Expanded(
-                  child: _OskKey(
-                      label: widget.confirmLabel,
-                      wide: true,
-                      primary: true,
-                      onPressed: () => Navigator.of(context).pop(_text))),
-            ],
-          ),
-        ],
+            const SizedBox(height: 18),
+            _charRow(_rows[0], autofocusChar: '1'),
+            _charRow(_rows[1]),
+            _charRow(_rows[2]),
+            _charRow(_rows[3]),
+            _charRow(_symbols),
+            const SizedBox(height: 4),
+            // Actions on a single horizontal row (equal-width, never stacked).
+            Row(
+              children: [
+                Expanded(
+                    child: _OskKey(
+                        label: _shift ? '⇧ 大写' : '⇧ 小写',
+                        wide: true,
+                        onPressed: () => setState(() => _shift = !_shift))),
+                const SizedBox(width: 10),
+                Expanded(
+                    child: _OskKey(
+                        label: '空格', wide: true, onPressed: () => _type(' '))),
+                const SizedBox(width: 10),
+                Expanded(
+                    child: _OskKey(
+                        label: '⌫ 退格', wide: true, onPressed: _backspace)),
+                const SizedBox(width: 10),
+                Expanded(
+                    child: _OskKey(
+                        label: '清空',
+                        wide: true,
+                        onPressed: () => setState(() => _text = ''))),
+                const SizedBox(width: 10),
+                Expanded(
+                    child: _OskKey(
+                        label: '取消',
+                        wide: true,
+                        onPressed: () => Navigator.of(context).pop())),
+                const SizedBox(width: 10),
+                Expanded(
+                    child: _OskKey(
+                        label: widget.confirmLabel,
+                        wide: true,
+                        primary: true,
+                        onPressed: () => Navigator.of(context).pop(_text))),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

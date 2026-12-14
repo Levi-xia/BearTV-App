@@ -30,6 +30,7 @@ Future<void> showAccountEntry(BuildContext context) async {
       barrierColor: const Color(0xCC03060E),
       builder: (_) => _CloudLoginPanel(
         initialError: app.cloudAccount.error,
+        useSystemIme: app.searchUseSystemIme,
         onLogin: (username, password) async {
           final success = await app.loginCloud(username, password);
           return success
@@ -188,10 +189,12 @@ class _BackendRequiredPanelState extends State<_BackendRequiredPanel> {
 class _CloudLoginPanel extends StatefulWidget {
   const _CloudLoginPanel({
     required this.initialError,
+    required this.useSystemIme,
     required this.onLogin,
   });
 
   final String initialError;
+  final bool useSystemIme;
   final Future<String?> Function(String username, String password) onLogin;
 
   @override
@@ -210,6 +213,7 @@ class _CloudLoginPanelState extends State<_CloudLoginPanel> {
       title: '输入用户名',
       initial: _username,
       hint: '请输入 BearTV 用户名',
+      useSystemIme: widget.useSystemIme,
     );
     if (!mounted || value == null) return;
     setState(() {
@@ -225,6 +229,7 @@ class _CloudLoginPanelState extends State<_CloudLoginPanel> {
       initial: _password,
       obscure: true,
       hint: '密码只用于本次登录验证，不会保存在本机',
+      useSystemIme: widget.useSystemIme,
     );
     if (!mounted || value == null) return;
     setState(() {
