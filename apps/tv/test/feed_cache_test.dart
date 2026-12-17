@@ -84,4 +84,55 @@ void main() {
     await c.selectSegment(1);
     expect(repo.callsFor(1, 1), 2);
   });
+
+  test('recommended feed refreshes after 30 minutes', () async {
+    var now = DateTime(2026, 12, 16, 12);
+    final repo = FakeRepo();
+    final c = AppController(repository: repo, clock: () => now);
+    addTearDown(c.dispose);
+
+    await c.setTab(1, silent: true);
+    expect(repo.callsFor(1, 1), 1);
+
+    now = now.add(const Duration(minutes: 29));
+    await c.refreshHomeIfStale();
+    expect(repo.callsFor(1, 1), 1);
+
+    now = now.add(const Duration(minutes: 2));
+    await c.refreshHomeIfStale();
+    expect(repo.callsFor(1, 1), 2);
+  });
+
+  test('other feeds refresh after 60 minutes', () async {
+    var now = DateTime(2026, 12, 16, 12);
+    final repo = FakeRepo();
+    final c = AppController(repository: repo, clock: () => now);
+    addTearDown(c.dispose);
+
+    await c.setTab(2, silent: true);
+    now = now.add(const Duration(minutes: 59));
+    await c.refreshHomeIfStale();
+    expect(repo.callsFor(2, 1), 1);
+
+    now = now.add(const Duration(minutes: 2));
+    await c.refreshHomeIfStale();
+    expect(repo.callsFor(2, 1), 2);
+  });
+
+  test('manual refresh preserves loaded pages and refreshes hero', () async {
+    final repo = FakeRepo();
+    final c = AppController(repository: repo);
+    addTearDown(c.dispose);
+
+    await c.setTab(1, silent: true);
+    await c.loadMore();
+    expect(c.feed.page, 2);
+    expect(c.feed.library.value.length, repo.pageSize * 2);
+
+    await c.refreshCurrentTab(userInitiated: true);
+    expect(repo.callsFor(1, 1), 2);
+    expect(c.feed.page, 2);
+    expect(c.feed.library.value.length, repo.pageSize * 2);
+    expect(c.feed.hero, isNotEmpty);
+  });
 }

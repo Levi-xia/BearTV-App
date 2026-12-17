@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:bear_tv_core/bear_tv_core.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -107,6 +108,61 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   bool _switchingRoomContent = false;
   int _nextRoomContentRetryAt = 0;
   bool _lastRoomConnected = false;
+
+  _PlaybackPreviewData get _previewData {
+    final controller = playback;
+    final item = controller?.item ?? widget.tvItem ?? widget.historyEntry?.item;
+    final detail = controller?.detail;
+    final hit = widget.cmsHit;
+    final room = widget.roomContent;
+    final title = detail?.title.isNotEmpty == true
+        ? detail!.title
+        : item?.title.isNotEmpty == true
+            ? item!.title
+            : hit?.title.isNotEmpty == true
+                ? hit!.title
+                : room?.title ?? '正在打开播放页';
+    final image = item?.bgUrl.isNotEmpty == true
+        ? item!.bgUrl
+        : item?.cardUrl.isNotEmpty == true
+            ? item!.cardUrl
+            : item?.posterUrl.isNotEmpty == true
+                ? item!.posterUrl
+                : hit?.cover.isNotEmpty == true
+                    ? hit!.cover
+                    : detail?.cover ?? '';
+    final poster = item?.posterUrl.isNotEmpty == true
+        ? item!.posterUrl
+        : item?.cardUrl.isNotEmpty == true
+            ? item!.cardUrl
+            : hit?.cover.isNotEmpty == true
+                ? hit!.cover
+                : detail?.cover ?? image;
+    final meta = <String>[
+      if (item?.en.isNotEmpty == true) item!.en,
+      if (item?.genre.isNotEmpty == true) item!.genre,
+      if ((item?.year ?? 0) > 0) '${item!.year}',
+      if (item?.score.isNotEmpty == true && item!.score != '—')
+        '评分 ${item.score}',
+      if (hit?.year.isNotEmpty == true) hit!.year,
+      if (hit?.sourceName.isNotEmpty == true) hit!.sourceName,
+      if (hit?.remarks.isNotEmpty == true) hit!.remarks,
+      if (room?.sourceName.isNotEmpty == true) room!.sourceName,
+      if (room?.episodeLabel.isNotEmpty == true) room!.episodeLabel,
+    ];
+    final description = detail?.desc.isNotEmpty == true
+        ? detail!.desc
+        : item?.desc.isNotEmpty == true
+            ? item!.desc
+            : hit?.remarks ?? '';
+    return _PlaybackPreviewData(
+      title: title,
+      imageUrl: image,
+      posterUrl: poster,
+      meta: meta,
+      description: description,
+    );
+  }
 
   @override
   void didChangeDependencies() {
@@ -675,7 +731,12 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
               ),
             )
           else
-            _PlaybackStatus(controller: controller),
+            _PlaybackPreviewSurface(
+              controller: controller,
+              preview: _previewData,
+              fullscreen: fullscreen,
+              onRetry: controller.start,
+            ),
           IgnorePointer(
             child: ColoredBox(
               color: Colors.black.withValues(alpha: 1 - _brightness),
@@ -855,11 +916,10 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   ) {
     final detail = controller.detail;
     if (detail == null) {
-      return const Center(
-        child: Padding(
-          padding: EdgeInsets.all(32),
-          child: Text('正在准备剧集信息…'),
-        ),
+      return _PlaybackPreparationDetails(
+        controller: controller,
+        preview: _previewData,
+        onRetry: controller.start,
       );
     }
     final item = controller.item;
@@ -1232,48 +1292,342 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   }
 }
 
-class _PlaybackStatus extends StatelessWidget {
-  const _PlaybackStatus({required this.controller});
+class _PlaybackPreviewData {
+  const _PlaybackPreviewData({
+    required this.title,
+    required this.imageUrl,
+    required this.posterUrl,
+    required this.meta,
+    required this.description,
+  });
+
+  final String title;
+  final String imageUrl;
+  final String posterUrl;
+  final List<String> meta;
+  final String description;
+}
+
+class _PlaybackPreviewSurface extends StatelessWidget {
+  const _PlaybackPreviewSurface({
+    required this.controller,
+    required this.preview,
+    required this.fullscreen,
+    required this.onRetry,
+  });
 
   final MobilePlaybackController controller;
+  final _PlaybackPreviewData preview;
+  final bool fullscreen;
+  final Future<void> Function() onRetry;
 
   @override
   Widget build(BuildContext context) {
     if (controller.cellularPlaybackConfirmationPending) {
       return const SizedBox.shrink();
     }
-    if (controller.loading || controller.changingEpisode) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const CircularProgressIndicator(),
+    final busy = controller.loading || controller.changingEpisode;
+    final failed = !busy && controller.error.isNotEmpty;
+    final matching = controller.detail == null;
+    final status = controller.changingEpisode
+        ? '正在加载剧集'
+        : matching
+            ? '正在匹配可播放资源'
+            : '已找到剧集，正在准备播放';
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (preview.imageUrl.isNotEmpty)
+          Opacity(
+            opacity: .44,
+            child: _PreviewArtwork(
+              url: preview.imageUrl,
+              fit: BoxFit.cover,
+              iconSize: 54,
+            ),
+          )
+        else
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFF111D32), AppColors.bg],
+              ),
+            ),
+          ),
+        const DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                Color(0x99000000),
+                Color(0x4404070D),
+                Color(0xF204070D),
+              ],
+              stops: [0, .42, 1],
+            ),
+          ),
+        ),
+        Center(
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: fullscreen ? 90 : 28,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (failed)
+                  Container(
+                    width: 46,
+                    height: 46,
+                    decoration: const BoxDecoration(
+                      color: Color(0x26FF6B6B),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.error_outline_rounded,
+                      color: Color(0xFFFF9A9A),
+                    ),
+                  )
+                else
+                  const SizedBox.square(
+                    dimension: 42,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.4,
+                      color: AppColors.accent2,
+                    ),
+                  ),
+                const SizedBox(height: 16),
+                Text(
+                  failed
+                      ? (controller.error.isEmpty
+                          ? '播放器尚未就绪'
+                          : controller.error)
+                      : status,
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: fullscreen ? 17 : 15,
+                    fontWeight: FontWeight.w800,
+                    height: 1.4,
+                  ),
+                ),
+                if (failed) ...[
+                  const SizedBox(height: 14),
+                  FilledButton(
+                    onPressed: () => unawaited(onRetry()),
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(112, 38),
+                    ),
+                    child: const Text('重新尝试'),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _PlaybackPreparationDetails extends StatelessWidget {
+  const _PlaybackPreparationDetails({
+    required this.controller,
+    required this.preview,
+    required this.onRetry,
+  });
+
+  final MobilePlaybackController controller;
+  final _PlaybackPreviewData preview;
+  final Future<void> Function() onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final failed = !controller.loading && controller.error.isNotEmpty;
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF07101E), AppColors.bg],
+        ),
+      ),
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(18, 18, 18, 36),
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: SizedBox(
+                  width: 76,
+                  height: 106,
+                  child: _PreviewArtwork(
+                    url: preview.posterUrl,
+                    fit: BoxFit.cover,
+                    iconSize: 28,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      preview.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 21,
+                        fontWeight: FontWeight.w900,
+                        height: 1.2,
+                      ),
+                    ),
+                    if (preview.meta.isNotEmpty) ...[
+                      const SizedBox(height: 7),
+                      Text(
+                        preview.meta.join(' · '),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: AppColors.textDim,
+                          fontSize: 13,
+                          height: 1.45,
+                        ),
+                      ),
+                    ],
+                    if (preview.description.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        preview.description,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: AppColors.textDim,
+                          fontSize: 12,
+                          height: 1.45,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (failed) ...[
             const SizedBox(height: 16),
-            Text(
-              controller.changingEpisode ? '正在加载剧集…' : '正在匹配可播放资源…',
+            Row(
+              children: [
+                const Icon(
+                  Icons.cloud_off_rounded,
+                  color: Color(0xFFFF9A9A),
+                  size: 19,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    controller.error.isEmpty ? '暂时无法开始播放' : controller.error,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Color(0xFFFFC4C4),
+                      fontSize: 13,
+                      height: 1.4,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => unawaited(onRetry()),
+                  child: const Text('重试'),
+                ),
+              ],
             ),
           ],
+          if (!failed) ...[
+            const SizedBox(height: 18),
+            const Text(
+              '选集准备',
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 10),
+            GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: 8,
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 4,
+                childAspectRatio: 1.75,
+                crossAxisSpacing: 8,
+                mainAxisSpacing: 8,
+              ),
+              itemBuilder: (context, index) => Container(
+                decoration: BoxDecoration(
+                  color: AppColors.glass,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AppColors.glassBorder),
+                ),
+                alignment: Alignment.center,
+                child: Container(
+                  width: 34,
+                  height: 9,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: .08),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _PreviewArtwork extends StatelessWidget {
+  const _PreviewArtwork({
+    required this.url,
+    required this.fit,
+    required this.iconSize,
+  });
+
+  final String url;
+  final BoxFit fit;
+  final double iconSize;
+
+  @override
+  Widget build(BuildContext context) {
+    if (url.isEmpty) {
+      return const ColoredBox(
+        color: AppColors.cardBg,
+        child: Center(
+          child: Icon(
+            Icons.movie_filter_rounded,
+            color: AppColors.textDim,
+            size: 32,
+          ),
         ),
       );
     }
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.error_outline, size: 42),
-            const SizedBox(height: 16),
-            Text(
-              controller.error.isEmpty ? '播放器尚未就绪' : controller.error,
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 20),
-            FilledButton(
-              onPressed: controller.start,
-              child: const Text('重试'),
-            ),
-          ],
+    return CachedNetworkImage(
+      imageUrl: url,
+      fit: fit,
+      placeholder: (context, value) =>
+          const ColoredBox(color: AppColors.cardBg),
+      errorWidget: (context, value, error) => ColoredBox(
+        color: AppColors.cardBg,
+        child: Center(
+          child: Icon(
+            Icons.movie_filter_rounded,
+            color: AppColors.textDim,
+            size: iconSize,
+          ),
         ),
       ),
     );

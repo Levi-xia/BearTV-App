@@ -110,8 +110,8 @@ class MobileVideoController extends ChangeNotifier {
     final controller = _controller;
     if (controller == null) return;
     await controller.play();
-    // fvp/libmdk can reset the native rate when transitioning from paused to
-    // playing; re-apply the selected speed after play like the TV adapter.
+    // Some platform backends reset the requested rate when transitioning from
+    // paused to playing, so apply the selected speed after play.
     await controller.setPlaybackSpeed(_speed);
   }
 
@@ -349,6 +349,7 @@ class MobilePlaybackController extends ChangeNotifier {
       }
       detail = resolved;
       _restoreHistory(preserveSelection: explicitSelection);
+      notifyListeners();
       final opened = await _openCurrent(autoplay: true);
       if (!opened) {
         if (cellularPlaybackConfirmationPending) {
@@ -404,6 +405,7 @@ class MobilePlaybackController extends ChangeNotifier {
     lineIndex = content.lineIndex;
     episodeIndex = content.episodeIndex;
     roomContent = content;
+    notifyListeners();
     final target = playback == null
         ? Duration.zero
         : Duration(
@@ -1216,6 +1218,7 @@ class MobilePlaybackController extends ChangeNotifier {
       lineIndex = content.lineIndex;
       episodeIndex = content.episodeIndex;
       roomContent = content;
+      notifyListeners();
       final target = Duration(
         milliseconds: (computeRoomTargetPosition(
                   playback,

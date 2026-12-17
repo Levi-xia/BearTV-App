@@ -23,6 +23,8 @@ class TabFeed {
   int page = 0;
   bool hasMore = true;
   bool inFlight = false;
+  bool refreshing = false;
+  DateTime? updatedAt;
   double scrollOffset = 0;
   int segIndex = 0; // selected segment chip (cosmetic filter)
 

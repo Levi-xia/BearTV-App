@@ -446,6 +446,28 @@ class AppController extends ChangeNotifier {
   /// Nullable variant for the very first frame before [init] runs.
   TabFeed? get currentFeed => _feeds[currentTab];
 
+  static Duration _feedTtlForTab(int tabIndex) =>
+      tabIndex == 1 ? const Duration(minutes: 30) : const Duration(minutes: 60);
+
+  bool _feedIsStale(TabFeed feed) {
+    final updatedAt = feed.updatedAt;
+    return updatedAt == null ||
+        _clock().difference(updatedAt) >= _feedTtlForTab(feed.tabIndex);
+  }
+
+  /// Refreshes the active catalogue tab if it has passed its freshness window.
+  /// Called when the app returns from background, never from the player page.
+  Future<void> refreshHomeIfStale() async {
+    if (page != AppPage.home || currentTab == 0 || currentTab == kIptvTab) {
+      return;
+    }
+    final cached = _feeds[currentTab];
+    if (cached == null || !cached.loaded || cached.inFlight) return;
+    if (_feedIsStale(cached)) {
+      await refreshCurrentTab();
+    }
+  }
+
   List<HistoryEntry> get continueWatch => history.entries;
 
   /// The saved watch record for [item], if any — powers the 最近播放 / 继续观看
@@ -689,6 +711,9 @@ class AppController extends ChangeNotifier {
     if (cached != null) {
       if (cached.heroBgUrl != null) heroBg.value = cached.heroBgUrl;
       notifyListeners();
+      if (cached.loaded && !cached.inFlight && _feedIsStale(cached)) {
+        unawaited(refreshCurrentTab());
+      }
       return;
     }
     final f = _feeds[i] = TabFeed(i);
@@ -716,6 +741,7 @@ class AppController extends ChangeNotifier {
       f.library.value = p.items;
       f.hasMore = p.hasMore;
       f.status.value = p.hasMore ? FeedStatus.idle : FeedStatus.end;
+      f.updatedAt = _clock();
       if (f.heroBgUrl != null && currentTab == f.tabIndex) {
         heroBg.value = f.heroBgUrl;
       }
@@ -731,7 +757,9 @@ class AppController extends ChangeNotifier {
   Future<void> loadMore() async {
     final repo = repository;
     final f = _feeds[currentTab];
-    if (repo == null || f == null || f.inFlight || !f.hasMore) return;
+    if (repo == null || f == null || f.inFlight || f.refreshing || !f.hasMore) {
+      return;
+    }
     if (f.status.value == FeedStatus.loading) return;
     f.inFlight = true;
     f.status.value = FeedStatus.loadingMore;
@@ -758,6 +786,67 @@ class AppController extends ChangeNotifier {
     } else {
       f.status.value = FeedStatus.idle;
       await loadMore();
+    }
+  }
+
+  /// Refresh page 1 while preserving the currently loaded pages and scroll
+  /// extent. Used both by the explicit TV refresh button and stale foreground
+  /// revalidation.
+  Future<void> refreshCurrentTab({bool userInitiated = false}) async {
+    final repo = repository;
+    final f = _feeds[currentTab];
+    if (repo == null ||
+        f == null ||
+        currentTab == 0 ||
+        currentTab == kIptvTab ||
+        f.inFlight ||
+        f.refreshing) {
+      if (userInitiated) showToast('当前页面暂不可刷新');
+      return;
+    }
+    final oldItems = f.library.value;
+    final oldPage = f.page;
+    final oldHasMore = f.hasMore;
+    f.inFlight = true;
+    f.refreshing = true;
+    if (oldItems.isEmpty) {
+      f.status.value = FeedStatus.loading;
+    }
+    notifyListeners();
+    try {
+      final p = await repo.loadFeed(f.tabIndex, 1, sort: f.segIndex);
+      f.hero = p.items.take(8).toList(growable: false);
+      f.heroBgUrl = f.hero.isNotEmpty ? f.hero.first.bgUrl : null;
+      if (oldItems.isEmpty) {
+        f.page = 1;
+        f.hasMore = p.hasMore;
+        f.library.value = p.items;
+      } else {
+        final seen = {for (final item in p.items) item.key};
+        f.library.value = [
+          ...p.items,
+          ...oldItems.where((item) => seen.add(item.key)),
+        ];
+        f.page = oldPage > 1 ? oldPage : 1;
+        f.hasMore = oldPage > 1 ? oldHasMore : p.hasMore;
+      }
+      f.updatedAt = _clock();
+      f.status.value = f.hasMore ? FeedStatus.idle : FeedStatus.end;
+      if (currentTab == f.tabIndex && f.heroBgUrl != null) {
+        heroBg.value = f.heroBgUrl;
+      }
+      if (userInitiated) showToast('当前分类已刷新');
+    } catch (_) {
+      if (oldItems.isEmpty) {
+        f.status.value = FeedStatus.error;
+      } else {
+        f.status.value = f.hasMore ? FeedStatus.idle : FeedStatus.end;
+      }
+      if (userInitiated) showToast('刷新失败，请稍后重试');
+    } finally {
+      f.inFlight = false;
+      f.refreshing = false;
+      notifyListeners();
     }
   }
 
@@ -2706,6 +2795,7 @@ class AppController extends ChangeNotifier {
       f.library.value = p.items;
       f.hasMore = p.hasMore;
       f.status.value = p.hasMore ? FeedStatus.idle : FeedStatus.end;
+      f.updatedAt = _clock();
     } catch (_) {
       f.status.value = FeedStatus.error;
     } finally {

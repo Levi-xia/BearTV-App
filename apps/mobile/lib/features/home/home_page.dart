@@ -109,19 +109,22 @@ class _CategoryPage extends StatelessWidget {
     final app = MobileScope.of(context);
     final category = kHomeCategories[index];
     final feed = app.feedFor(category.tabIndex);
-    if (feed.status == FeedStatus.loading && feed.items.isEmpty) {
+    final hasRenderedPage =
+        feed.items.isNotEmpty || feed.bannerItems.isNotEmpty;
+    if (!hasRenderedPage && feed.status == FeedStatus.loading) {
       return const Center(child: CircularProgressIndicator());
     }
-    if (feed.status == FeedStatus.error && feed.items.isEmpty) {
+    if (!hasRenderedPage && feed.status == FeedStatus.error) {
       return _LoadError(
         message: feed.error,
         onRetry: () => app.loadHome(force: true),
       );
     }
-    if (feed.items.isEmpty) {
+    if (!hasRenderedPage) {
       return RefreshIndicator(
         onRefresh: () => app.loadHome(force: true),
         child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
           children: const [
             SizedBox(height: 140),
             Center(child: Text('暂无内容')),
@@ -129,6 +132,11 @@ class _CategoryPage extends StatelessWidget {
         ),
       );
     }
+    final bannerItems = feed.bannerItems.isNotEmpty
+        ? feed.bannerItems
+        : feed.sort == 0
+            ? feed.items.take(5).toList(growable: false)
+            : const <VodItem>[];
     return LayoutBuilder(
       builder: (context, constraints) {
         final columns = constraints.maxWidth >= 1100
@@ -149,15 +157,10 @@ class _CategoryPage extends StatelessWidget {
             onRefresh: () => app.loadHome(force: true),
             child: CustomScrollView(
               key: PageStorageKey('home-${category.tabIndex}'),
+              physics: const AlwaysScrollableScrollPhysics(),
               slivers: [
                 SliverToBoxAdapter(
-                  child: _BannerCarousel(
-                    items: feed.bannerItems.isNotEmpty
-                        ? feed.bannerItems
-                        : feed.sort == 0
-                            ? feed.items.take(5).toList(growable: false)
-                            : const [],
-                  ),
+                  child: _BannerCarousel(items: bannerItems),
                 ),
                 SliverToBoxAdapter(
                   child: SizedBox(
@@ -179,41 +182,48 @@ class _CategoryPage extends StatelessWidget {
                     ),
                   ),
                 ),
-                SliverToBoxAdapter(
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 180),
-                    child: feed.status == FeedStatus.loading
-                        ? const Padding(
-                            key: ValueKey('filter-loading'),
-                            padding: EdgeInsets.symmetric(horizontal: 16),
-                            child: ClipRRect(
-                              borderRadius:
-                                  BorderRadius.all(Radius.circular(2)),
-                              child: LinearProgressIndicator(minHeight: 2),
-                            ),
-                          )
-                        : const SizedBox(
-                            key: ValueKey('filter-ready'),
-                            height: 2,
-                          ),
-                  ),
-                ),
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
-                  sliver: SliverGrid.builder(
-                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: columns,
-                      childAspectRatio: 0.62,
-                      crossAxisSpacing: 12,
-                      mainAxisSpacing: 16,
+                if (feed.status == FeedStatus.loading && feed.items.isEmpty)
+                  const SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Center(
+                      child: SizedBox(
+                        width: 30,
+                        height: 30,
+                        child: CircularProgressIndicator(strokeWidth: 2.5),
+                      ),
                     ),
-                    itemCount: feed.items.length,
-                    itemBuilder: (context, itemIndex) => MediaCard(
-                      item: feed.items[itemIndex],
-                      onTap: () => openVod(context, feed.items[itemIndex]),
+                  )
+                else if (feed.status == FeedStatus.error && feed.items.isEmpty)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: _LoadError(
+                      message: feed.error,
+                      onRetry: () => app.loadHome(force: true),
+                    ),
+                  )
+                else if (feed.items.isEmpty)
+                  const SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Center(child: Text('暂无内容')),
+                  )
+                else ...[
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+                    sliver: SliverGrid.builder(
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: columns,
+                        childAspectRatio: 0.62,
+                        crossAxisSpacing: 12,
+                        mainAxisSpacing: 16,
+                      ),
+                      itemCount: feed.items.length,
+                      itemBuilder: (context, itemIndex) => MediaCard(
+                        item: feed.items[itemIndex],
+                        onTap: () => openVod(context, feed.items[itemIndex]),
+                      ),
                     ),
                   ),
-                ),
+                ],
                 if (feed.status == FeedStatus.loadingMore)
                   const SliverToBoxAdapter(
                     child: Padding(

@@ -80,7 +80,7 @@ Android APK，iOS 正式分发需要另行配置 Apple 签名和 TestFlight/App 
   系统画中画、锁屏媒体控制和前台播放通知。
 - 播放器准备完成并定位到续播点后才保存进度，加载中退出不会覆盖原记录。
 - TV 使用 fvp/libmdk，并针对电视盒子优化缓冲、HTTP 重连、demux 缓存和 seek 合并。
-- Mobile 默认使用 ExoPlayer/AVPlayer，兼容 Android 本地缓存和 iOS `.movpkg`，同时提供 fvp 编译开关用于兼容性对照。
+- Mobile 使用 ExoPlayer/AVPlayer，兼容 Android 本地缓存和 iOS `.movpkg`。
 
 ### 下载与离线播放
 

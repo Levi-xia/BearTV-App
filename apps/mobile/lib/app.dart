@@ -64,6 +64,7 @@ class _MobileShellState extends State<MobileShell> with WidgetsBindingObserver {
     final app = MobileScope.of(context);
     if (state == AppLifecycleState.resumed) {
       unawaited(app.refreshAccount());
+      unawaited(app.refreshHomeIfStale());
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive) {
       unawaited(app.appBackgrounded());

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
@@ -391,7 +392,43 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const RailHead(title: '全部片库', subtitle: '浏览更多'),
+          Row(
+            children: [
+              const Expanded(
+                child: RailHead(title: '全部片库', subtitle: '浏览更多'),
+              ),
+              const SizedBox(width: 18),
+              Focusable(
+                onPressed: app.feed.refreshing
+                    ? null
+                    : () => unawaited(
+                          app.refreshCurrentTab(userInitiated: true),
+                        ),
+                builder: (context, focused) => Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                  decoration: FocusFx.pill(
+                    focused,
+                    radius: 999,
+                    base: BoxDecoration(
+                      color: AppColors.glass,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: AppColors.glassBorder),
+                    ),
+                  ),
+                  child: Text(
+                    app.feed.refreshing ? '刷新中…' : '刷新',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: focused ? AppColors.focusInk : AppColors.textDim,
+                      fontFamilyFallback: kFontFallback,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
           const SizedBox(height: 18),
           Wrap(
             spacing: 10,

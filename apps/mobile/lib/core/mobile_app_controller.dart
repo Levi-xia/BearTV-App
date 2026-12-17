@@ -33,6 +33,17 @@ const kHomeCategories = [
 const kHomeFilters = ['热门', '高分', '最新', '经典', '中国'];
 const kMobilePlaybackRates = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
 
+Duration homeFeedTtlForTab(int tabIndex) =>
+    tabIndex == 1 ? const Duration(minutes: 30) : const Duration(minutes: 60);
+
+bool homeFeedIsStale({
+  required int tabIndex,
+  required DateTime? updatedAt,
+  required DateTime now,
+}) =>
+    updatedAt == null ||
+    now.difference(updatedAt) >= homeFeedTtlForTab(tabIndex);
+
 class MobileTabFeed {
   const MobileTabFeed({
     this.items = const [],
@@ -42,6 +53,8 @@ class MobileTabFeed {
     this.status = FeedStatus.idle,
     this.error = '',
     this.sort = 0,
+    this.updatedAt,
+    this.refreshing = false,
   });
 
   final List<VodItem> items;
@@ -51,6 +64,8 @@ class MobileTabFeed {
   final FeedStatus status;
   final String error;
   final int sort;
+  final DateTime? updatedAt;
+  final bool refreshing;
 
   MobileTabFeed copyWith({
     List<VodItem>? items,
@@ -60,6 +75,8 @@ class MobileTabFeed {
     FeedStatus? status,
     String? error,
     int? sort,
+    DateTime? updatedAt,
+    bool? refreshing,
   }) =>
       MobileTabFeed(
         items: items ?? this.items,
@@ -69,6 +86,8 @@ class MobileTabFeed {
         status: status ?? this.status,
         error: error ?? this.error,
         sort: sort ?? this.sort,
+        updatedAt: updatedAt ?? this.updatedAt,
+        refreshing: refreshing ?? this.refreshing,
       );
 }
 
@@ -82,8 +101,12 @@ class MobileAppController extends ChangeNotifier {
     required this.account,
     DownloadManager? downloads,
     MobileNetworkMonitor? networkMonitor,
+    DateTime Function()? clock,
+    ContentRepository? feedRepository,
   })  : downloads = downloads ?? DownloadManager(),
         networkMonitor = networkMonitor ?? MobileNetworkMonitor(),
+        _clock = clock ?? DateTime.now,
+        _feedRepository = feedRepository,
         watchRoom = WatchRoomController(account: account, settings: settings) {
     account.addListener(_accountChanged);
     this.networkMonitor.addListener(_networkChanged);
@@ -96,6 +119,8 @@ class MobileAppController extends ChangeNotifier {
   final MobileNetworkMonitor networkMonitor;
   final WatchRoomController watchRoom;
   final VodRepository vod = VodRepository();
+  final DateTime Function() _clock;
+  final ContentRepository? _feedRepository;
 
   MobileTab tab = MobileTab.home;
   int categoryIndex = 0;
@@ -103,7 +128,6 @@ class MobileAppController extends ChangeNotifier {
   int searchFocusRequest = 0;
 
   final Map<int, MobileTabFeed> _feeds = {};
-  final Map<String, MobileTabFeed> _filterFeeds = {};
   final Map<int, int> _feedGenerations = {};
   final Set<String> _coverRepairs = {};
   final Map<int, Timer> _filterDebounces = {};
@@ -124,7 +148,8 @@ class MobileAppController extends ChangeNotifier {
   MobileTabFeed feedFor(int tabIndex) =>
       _feeds[tabIndex] ?? const MobileTabFeed();
 
-  TmdbRepository? get tmdb {
+  ContentRepository? get tmdb {
+    if (_feedRepository != null) return _feedRepository;
     final signature =
         '${settings.tmdbApiKey}|${settings.tmdbApiBase}|${settings.tmdbImageBase}';
     if (signature == _tmdbSignature && _tmdb != null) return _tmdb;
@@ -179,16 +204,47 @@ class MobileAppController extends ChangeNotifier {
   Future<void> loadHome({bool force = false}) =>
       _loadHomeCategory(kHomeCategories[categoryIndex], force: force);
 
+  Future<void> refreshHomeIfStale() async {
+    if (tab != MobileTab.home) return;
+    final category = kHomeCategories[categoryIndex];
+    final existing = _feeds[category.tabIndex];
+    if (existing == null ||
+        existing.refreshing ||
+        existing.status == FeedStatus.loading ||
+        existing.status == FeedStatus.loadingMore) {
+      return;
+    }
+    if (homeFeedIsStale(
+      tabIndex: category.tabIndex,
+      updatedAt: existing.updatedAt,
+      now: _clock(),
+    )) {
+      await _loadHomeCategory(category, force: true, preserveLoaded: true);
+    }
+  }
+
   Future<void> _loadHomeCategory(
     HomeCategory category, {
     bool force = false,
+    bool preserveLoaded = false,
   }) async {
     final existing = _feeds[category.tabIndex];
-    if (!force &&
-        existing != null &&
-        (existing.status == FeedStatus.loading ||
-            existing.status == FeedStatus.ready ||
+    if (existing != null &&
+        (existing.refreshing ||
+            (!force && existing.status == FeedStatus.loading) ||
             existing.status == FeedStatus.loadingMore)) {
+      return;
+    }
+    if (!force && existing != null && existing.status == FeedStatus.ready) {
+      if (homeFeedIsStale(
+        tabIndex: category.tabIndex,
+        updatedAt: existing.updatedAt,
+        now: _clock(),
+      )) {
+        unawaited(
+          _loadHomeCategory(category, force: true, preserveLoaded: true),
+        );
+      }
       return;
     }
     final repo = tmdb;
@@ -203,39 +259,64 @@ class MobileAppController extends ChangeNotifier {
       return;
     }
     final sort = existing?.sort ?? 0;
+    final background = preserveLoaded && (existing?.items.isNotEmpty ?? false);
     final generation = (_feedGenerations[category.tabIndex] ?? 0) + 1;
     _feedGenerations[category.tabIndex] = generation;
-    _feeds[category.tabIndex] = (existing ?? const MobileTabFeed())
-        .copyWith(status: FeedStatus.loading, error: '', sort: sort);
+    _feeds[category.tabIndex] = (existing ?? const MobileTabFeed()).copyWith(
+      status: background ? existing!.status : FeedStatus.loading,
+      error: '',
+      sort: sort,
+      refreshing: true,
+    );
     notifyListeners();
     try {
       final page = await repo.loadFeed(category.tabIndex, 1, sort: sort);
       if (_feedGenerations[category.tabIndex] != generation) return;
+      final previousItems = existing?.items ?? const <VodItem>[];
+      late final List<VodItem> items;
+      late final int pageNumber;
+      late final bool hasMore;
+      if (background) {
+        final seen = {for (final item in page.items) item.key};
+        items = [
+          ...page.items,
+          ...previousItems.where((item) => seen.add(item.key)),
+        ];
+        pageNumber = (existing?.page ?? 0) > 1 ? existing!.page : page.page;
+        hasMore = (existing?.page ?? 0) > 1 ? existing!.hasMore : page.hasMore;
+      } else {
+        items = page.items;
+        pageNumber = page.page;
+        hasMore = page.hasMore;
+      }
       final next = MobileTabFeed(
-        items: page.items,
+        items: items,
         bannerItems: sort == 0
             ? page.items.take(5).toList(growable: false)
             : existing?.bannerItems ?? const [],
-        page: page.page,
-        hasMore: page.hasMore,
-        status: page.hasMore ? FeedStatus.ready : FeedStatus.ended,
+        page: pageNumber,
+        hasMore: hasMore,
+        status: hasMore ? FeedStatus.ready : FeedStatus.ended,
         sort: sort,
+        updatedAt: _clock(),
+        refreshing: false,
       );
       _feeds[category.tabIndex] = next;
-      _filterFeeds['${category.tabIndex}:$sort'] = next;
     } on TmdbException catch (error) {
       if (_feedGenerations[category.tabIndex] != generation) return;
       _feeds[category.tabIndex] = (existing ?? const MobileTabFeed()).copyWith(
-        status: FeedStatus.error,
+        status: background ? existing?.status : FeedStatus.error,
         error: error.message,
         sort: sort,
+        refreshing: false,
       );
     } catch (error) {
       if (_feedGenerations[category.tabIndex] != generation) return;
       _feeds[category.tabIndex] = (existing ?? const MobileTabFeed()).copyWith(
-        status: FeedStatus.error,
+        status: background ? existing?.status : FeedStatus.error,
         error: '加载失败：$error',
         sort: sort,
+        refreshing: false,
       );
     }
     notifyListeners();
@@ -252,17 +333,23 @@ class MobileAppController extends ChangeNotifier {
     final repo = tmdb;
     if (repo == null ||
         feed == null ||
+        feed.refreshing ||
         feed.status == FeedStatus.loadingMore ||
         !feed.hasMore) {
       return;
     }
-    _feeds[category.tabIndex] =
-        feed.copyWith(status: FeedStatus.loadingMore, error: '');
+    _feeds[category.tabIndex] = feed.copyWith(
+      status: FeedStatus.loadingMore,
+      error: '',
+    );
     final generation = _feedGenerations[category.tabIndex] ?? 0;
     notifyListeners();
     try {
-      final page = await repo.loadFeed(category.tabIndex, feed.page + 1,
-          sort: feed.sort);
+      final page = await repo.loadFeed(
+        category.tabIndex,
+        feed.page + 1,
+        sort: feed.sort,
+      );
       if (_feedGenerations[category.tabIndex] != generation) return;
       final seen = {for (final item in feed.items) item.key};
       final merged = [
@@ -276,7 +363,6 @@ class MobileAppController extends ChangeNotifier {
         status: page.hasMore ? FeedStatus.ready : FeedStatus.ended,
       );
       _feeds[category.tabIndex] = next;
-      _filterFeeds['${category.tabIndex}:${feed.sort}'] = next;
     } catch (error) {
       if (_feedGenerations[category.tabIndex] != generation) return;
       _feeds[category.tabIndex] = feed.copyWith(
@@ -291,33 +377,26 @@ class MobileAppController extends ChangeNotifier {
     final category = kHomeCategories[categoryIndex];
     final current = _feeds[category.tabIndex] ?? const MobileTabFeed();
     if (current.sort == index && current.status != FeedStatus.error) return;
-    final cached = _filterFeeds['${category.tabIndex}:$index'];
-    if (cached != null) {
-      _filterDebounces.remove(category.tabIndex)?.cancel();
-      _feedGenerations[category.tabIndex] =
-          (_feedGenerations[category.tabIndex] ?? 0) + 1;
-      _feeds[category.tabIndex] = cached.copyWith(
-        status: cached.hasMore ? FeedStatus.ready : FeedStatus.ended,
-        error: '',
-      );
-      notifyListeners();
-      return;
-    }
     _filterDebounces.remove(category.tabIndex)?.cancel();
     _feedGenerations[category.tabIndex] =
         (_feedGenerations[category.tabIndex] ?? 0) + 1;
-    _feeds[category.tabIndex] =
-        current.copyWith(sort: index, status: FeedStatus.loading, error: '');
+    _feeds[category.tabIndex] = MobileTabFeed(
+      bannerItems: current.bannerItems,
+      sort: index,
+      status: FeedStatus.loading,
+    );
     notifyListeners();
-    _filterDebounces[category.tabIndex] =
-        Timer(const Duration(milliseconds: 120), () {
-      _filterDebounces.remove(category.tabIndex);
-      final queued = _feeds[category.tabIndex];
-      if (queued?.sort != index || queued?.status != FeedStatus.loading) {
-        return;
-      }
-      unawaited(_loadHomeCategory(category, force: true));
-    });
+    _filterDebounces[category.tabIndex] = Timer(
+      const Duration(milliseconds: 120),
+      () {
+        _filterDebounces.remove(category.tabIndex);
+        final queued = _feeds[category.tabIndex];
+        if (queued?.sort != index || queued?.status != FeedStatus.loading) {
+          return;
+        }
+        unawaited(_loadHomeCategory(category, force: true));
+      },
+    );
   }
 
   Future<void> searchTmdb(String query, {bool append = false}) async {
@@ -439,7 +518,6 @@ class MobileAppController extends ChangeNotifier {
     _tmdb = null;
     _tmdbSignature = '';
     _feeds.clear();
-    _filterFeeds.clear();
     notifyListeners();
     await loadHome(force: true);
   }
@@ -467,10 +545,14 @@ class MobileAppController extends ChangeNotifier {
       if (source != null) {
         try {
           final detail = await vod.detail(source, entry.vodId);
-          final candidate =
-              _normalizeHistoryCover(detail?.cover, baseUrl: source.api);
-          final failedCover =
-              _normalizeHistoryCover(existingCover, baseUrl: source.api);
+          final candidate = _normalizeHistoryCover(
+            detail?.cover,
+            baseUrl: source.api,
+          );
+          final failedCover = _normalizeHistoryCover(
+            existingCover,
+            baseUrl: source.api,
+          );
           if (!force || candidate != failedCover) cover = candidate;
         } catch (_) {
           // A dead CMS must not prevent the TMDB cover fallback below.
@@ -504,9 +586,9 @@ class MobileAppController extends ChangeNotifier {
       final normalized = _normalizeHistoryCover(cover);
       if (normalized.isEmpty) return;
       final item = current.item;
-      history.updateMetadata(current.copyWith(
-        item: _historyItemWithCover(item, normalized),
-      ));
+      history.updateMetadata(
+        current.copyWith(item: _historyItemWithCover(item, normalized)),
+      );
     } catch (_) {
       // A missing cover must never block access to the history record.
     } finally {
@@ -555,11 +637,12 @@ class MobileAppController extends ChangeNotifier {
 
   void _networkChanged() {
     unawaited(
-      downloads.setNetworkType(networkMonitor.type).catchError(
-        (Object error, StackTrace stack) {
-          debugPrint('[network] failed to apply network policy: $error');
-        },
-      ),
+      downloads.setNetworkType(networkMonitor.type).catchError((
+        Object error,
+        StackTrace stack,
+      ) {
+        debugPrint('[network] failed to apply network policy: $error');
+      }),
     );
     notifyListeners();
   }

@@ -4,12 +4,10 @@ import 'dart:math';
 
 /// Loopback HTTP server that exposes the downloads directory to the player.
 ///
-/// Why not `file://`: on the TV boxes the player (fvp/libmdk) opened a local
-/// `index.m3u8` but failed while resolving its local segment/key URIs, so every
-/// cached episode fell back to the online m3u8 with 「播放失败」. Serving the same
-/// files from `127.0.0.1` routes playback through the exact network path that
-/// already works for online playlists (and gives us Range support for direct
-/// mp4 seeks for free).
+/// Why not `file://`: some platform players can open a local `index.m3u8` but
+/// fail while resolving its local segment/key URIs. Serving the same files from
+/// `127.0.0.1` routes playback through the network path that already works for
+/// online playlists and provides Range support for direct mp4 seeks.
 ///
 /// Only files below [root] are served — the path is rebuilt from the URL
 /// segments and any `.`/`..` is rejected. A random token in the first path

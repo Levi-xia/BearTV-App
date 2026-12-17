@@ -1,7 +1,7 @@
 name: bear_tv_mobile
 description: BearTV mobile client.
 publish_to: none
-version: 0.2.7+30
+version: 0.2.8+31
 
 environment:
   sdk: ">=3.3.0 <4.0.0"
@@ -20,7 +20,6 @@ dependencies:
   shared_preferences: ^2.5.6
   web_socket_channel: ^3.0.3
   video_player: ^2.14.1
-  fvp: ^0.40.0
 
 dev_dependencies:
   flutter_lints: ^4.0.0

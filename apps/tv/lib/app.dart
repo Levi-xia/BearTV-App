@@ -68,6 +68,7 @@ class _BearTvAppState extends State<BearTvApp> with WidgetsBindingObserver {
       case AppLifecycleState.resumed:
         _controller.downloads.handleAppForegrounded();
         unawaited(_controller.cloudAppForegrounded());
+        unawaited(_controller.refreshHomeIfStale());
       case AppLifecycleState.inactive:
         break;
     }
