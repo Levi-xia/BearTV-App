@@ -314,7 +314,10 @@ class MobileAppController extends ChangeNotifier {
       if (_feedGenerations[category.tabIndex] != generation) return;
       _feeds[category.tabIndex] = (existing ?? const MobileTabFeed()).copyWith(
         status: background ? existing?.status : FeedStatus.error,
-        error: '加载失败：$error',
+        error: friendlyNetworkErrorMessage(
+          error,
+          fallback: '加载失败，请稍后重试',
+        ),
         sort: sort,
         refreshing: false,
       );
@@ -367,7 +370,12 @@ class MobileAppController extends ChangeNotifier {
       if (_feedGenerations[category.tabIndex] != generation) return;
       _feeds[category.tabIndex] = feed.copyWith(
         status: FeedStatus.error,
-        error: error is TmdbException ? error.message : '加载更多失败：$error',
+        error: error is TmdbException
+            ? error.message
+            : friendlyNetworkErrorMessage(
+                error,
+                fallback: '加载更多失败，请稍后重试',
+              ),
       );
     }
     notifyListeners();
@@ -437,7 +445,12 @@ class MobileAppController extends ChangeNotifier {
       tmdbSearchHasMore = page.hasMore;
     } catch (error) {
       if (token != searchGeneration) return;
-      searchError = error is TmdbException ? error.message : '搜索失败：$error';
+      searchError = error is TmdbException
+          ? error.message
+          : friendlyNetworkErrorMessage(
+              error,
+              fallback: '搜索失败，请稍后重试',
+            );
     } finally {
       if (token == searchGeneration) {
         searchLoading = false;
@@ -471,7 +484,10 @@ class MobileAppController extends ChangeNotifier {
       cmsSearchResults = rows;
     } catch (error) {
       if (token != searchGeneration) return;
-      searchError = '资源搜索失败：$error';
+      searchError = friendlyNetworkErrorMessage(
+        error,
+        fallback: '资源搜索失败，请稍后重试',
+      );
     } finally {
       if (token == searchGeneration) {
         searchLoading = false;

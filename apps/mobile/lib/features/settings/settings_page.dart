@@ -69,7 +69,10 @@ class _SettingsPageState extends State<SettingsPage> {
             ? error.message
             : error is ArgumentError
                 ? '${error.message ?? error}'
-                : error.toString();
+                : friendlyNetworkErrorMessage(
+                    error,
+                    fallback: '保存失败，请稍后重试',
+                  );
         showAppToast(context, message, error: true);
       }
     } finally {
@@ -253,7 +256,13 @@ class _SettingsPageState extends State<SettingsPage> {
       }
     } catch (error) {
       if (mounted) {
-        showAppToast(context, '$error', error: true);
+        final message = error is FormatException
+            ? error.message
+            : friendlyNetworkErrorMessage(
+                error,
+                fallback: '导入失败，请稍后重试',
+              );
+        showAppToast(context, message, error: true);
       }
     }
   }

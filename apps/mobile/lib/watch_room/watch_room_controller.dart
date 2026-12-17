@@ -261,7 +261,10 @@ class WatchRoomController extends ChangeNotifier {
         (raw) => _handleSocketMessage(raw, generation),
         onError: (Object cause) {
           if (generation == _generation) {
-            error = '房间连接异常：$cause';
+            error = friendlyNetworkErrorMessage(
+              cause,
+              fallback: '房间连接异常，请检查网络后重试',
+            );
             notifyListeners();
           }
         },
@@ -296,7 +299,10 @@ class WatchRoomController extends ChangeNotifier {
       }
     } catch (cause) {
       if (generation != _generation) return;
-      error = '连接房间失败：$cause';
+      error = friendlyNetworkErrorMessage(
+        cause,
+        fallback: '连接房间失败，请检查网络后重试',
+      );
       _scheduleReconnect(generation);
     } finally {
       api?.close();

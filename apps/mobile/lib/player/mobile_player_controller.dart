@@ -1575,6 +1575,12 @@ class MobilePlaybackController extends ChangeNotifier {
   }
 
   static String _brief(Object error) {
+    if (isNetworkError(error)) {
+      return friendlyNetworkErrorMessage(
+        error,
+        fallback: '请求失败，请稍后重试',
+      );
+    }
     final text = error.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
     return text.length <= 180 ? text : '${text.substring(0, 180)}…';
   }

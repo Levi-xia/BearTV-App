@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../account/account_api_client.dart';
+import '../network_error.dart';
 import 'models.dart';
 
 class WatchRoomApiClient {
@@ -160,7 +161,11 @@ class WatchRoomApiClient {
       final lower = error.toString().toLowerCase();
       final message = lower.contains('certificate_verify_failed')
           ? '无法连接房间服务，请检查设备时间、网络和 HTTPS 证书。'
-          : '无法连接房间服务，请检查网络和后端配置。';
+          : friendlyNetworkErrorMessage(
+              error,
+              fallback: '无法连接房间服务，请检查网络和后端配置。',
+              timeoutMessage: '连接房间服务超时，请检查网络后重试。',
+            );
       throw CloudApiException(0, 'NETWORK_ERROR', message);
     }
     Map<String, dynamic> payload;
@@ -189,9 +194,7 @@ class WatchRoomApiClient {
       throw CloudApiException(
         response.statusCode,
         code,
-        rawMessage.isEmpty
-            ? '房间请求失败（$diagnosis）'
-            : rawMessage,
+        rawMessage.isEmpty ? '房间请求失败（$diagnosis）' : rawMessage,
       );
     }
     final data = payload['data'];

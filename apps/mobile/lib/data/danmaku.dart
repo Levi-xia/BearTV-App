@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:bear_tv_core/bear_tv_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
@@ -203,7 +204,12 @@ class MobileDanmakuController extends ChangeNotifier {
       status = sampled.isEmpty ? '该集暂无弹幕' : '已加载 ${sampled.length} 条弹幕';
     } catch (error) {
       if (generation != _loadGeneration) return;
-      status = '弹幕加载失败：$error';
+      status = error is DanmakuException
+          ? error.message
+          : friendlyNetworkErrorMessage(
+              error,
+              fallback: '弹幕加载失败，请稍后重试',
+            );
       items = const [];
     } finally {
       if (generation == _loadGeneration) {
@@ -247,7 +253,12 @@ class MobileDanmakuController extends ChangeNotifier {
       status = matches.isEmpty ? '没有匹配结果' : '找到 ${matches.length} 个匹配';
     } catch (error) {
       if (generation != _searchGeneration) return;
-      status = '搜索失败：$error';
+      status = error is DanmakuException
+          ? error.message
+          : friendlyNetworkErrorMessage(
+              error,
+              fallback: '弹幕搜索失败，请稍后重试',
+            );
     } finally {
       if (generation == _searchGeneration) {
         loading = false;
@@ -271,7 +282,12 @@ class MobileDanmakuController extends ChangeNotifier {
       _loadedKey = '${source.id}|manual:${match.episodeId}';
     } catch (error) {
       if (generation != _loadGeneration) return;
-      status = '加载失败：$error';
+      status = error is DanmakuException
+          ? error.message
+          : friendlyNetworkErrorMessage(
+              error,
+              fallback: '弹幕加载失败，请稍后重试',
+            );
     } finally {
       if (generation == _loadGeneration) {
         loading = false;

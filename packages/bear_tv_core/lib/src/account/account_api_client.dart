@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../network_error.dart';
+
 class CloudApiException implements Exception {
   const CloudApiException(this.status, this.code, this.message);
 
@@ -219,7 +221,11 @@ class CloudAccountApiClient {
                   lower.contains('expired')
               ? '无法连接熊熊TV后端：HTTPS 证书已过期，'
                   '请检查设备时间或后端证书。'
-              : '无法连接熊熊TV后端，请检查网络和后端配置。';
+              : friendlyNetworkErrorMessage(
+                  error,
+                  fallback: '无法连接熊熊TV后端，请检查网络和后端配置。',
+                  timeoutMessage: '连接熊熊TV后端超时，请检查网络后重试。',
+                );
       throw CloudApiException(
         0,
         'NETWORK_ERROR',

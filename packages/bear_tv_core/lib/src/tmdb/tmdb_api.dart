@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../network_error.dart';
+
 const String defaultTmdbApiBase = 'https://api.themoviedb.org/3';
 
 /// Thrown for any non-2xx TMDB response or exhausted retries.
@@ -60,7 +62,13 @@ class TmdbApi {
         lastErr = e;
       }
     }
-    throw TmdbException('request failed: $lastErr');
+    if (lastErr is TmdbException) throw lastErr;
+    throw TmdbException(
+      friendlyNetworkErrorMessage(
+        lastErr ?? Exception('unknown'),
+        fallback: '请求失败，请稍后重试',
+      ),
+    );
   }
 
   Future<Map<String, dynamic>> trendingAll(int page, {String window = 'day'}) =>
